@@ -37,6 +37,9 @@
   ngày; TwelveData nến 5m override forex (key localStorage user, free 800
   credit/ngày, chu kỳ 30' ≈ 480–530 credit/ngày — không tăng nhịp fetch tùy tiện).
 - Masterdata: GitHub nhánh `data` (`forex/YYYY-MM-DD.jsonl`, snapshot 15').
+  **KHÔNG merge nhánh `data` vào `main`** (PR từ `data` thì Close, không merge,
+  không xóa nhánh `data`) — app đọc thẳng nhánh `data`; merge chỉ làm bẩn
+  main + kích deploy thừa (đã lỡ merge PR #26 ngày 11/12/2026, dọn ngay sau).
   Local (localStorage/IndexedDB) là cache xoay vòng — chỉ xóa phần đã xác minh
   có trên GitHub. PAT fine-grained (Contents RW, chỉ repo này) nằm localStorage
   `nexuspilot-gh-pat-v1`; auto-sync chạy khi tab mở.
