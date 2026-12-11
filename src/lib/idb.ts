@@ -1,12 +1,20 @@
 /**
  * idb.ts — Kho IndexedDB cho dữ liệu lớn (dung lượng hàng GB, thay vì 5MB của localStorage).
  * Dùng cho nhật ký Kaizen + Neural (append nhiều, bản ghi nặng).
- * localStorage giữ cache nóng (đồng bộ) cho phân tích realtime; IDB giữ toàn bộ lịch sử.
- * Luật dữ liệu: IDB append-only — không tự xóa; chỉ user bấm tay mới xóa.
+ * localStorage giữ cache nóng (đồng bộ) cho phân tích realtime; IDB giữ kho lạnh trên máy.
+ * Luật dữ liệu: chỉ xoay Neural sau khi xác minh bản lưu trên Drive.
  */
 
 const DB_NAME = 'nexuspilot-v1';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
+export let upgradeBlocked = false;
+let clearGeneration = 0;
+export const neuralClearGeneration = () => clearGeneration;
+
+function blocked(value: boolean) {
+  upgradeBlocked = value;
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('idb-upgrade'));
+}
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -21,31 +29,68 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains('kaizen')) {
         db.createObjectStore('kaizen', { keyPath: 'id' });
       }
-      if (!db.objectStoreNames.contains('neural')) {
-        db.createObjectStore('neural', { keyPath: 'id' });
-      }
+      const neural = db.objectStoreNames.contains('neural')
+        ? req.transaction!.objectStore('neural') : db.createObjectStore('neural', { keyPath: 'id' });
+      if (!neural.indexNames.contains('snapshot.asOf')) neural.createIndex('snapshot.asOf', 'snapshot.asOf');
+      if (!db.objectStoreNames.contains('neuralArchive')) db.createObjectStore('neuralArchive', { keyPath: 'id' });
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onblocked = () => blocked(true);
+    req.onsuccess = () => {
+      blocked(false);
+      const connection = req.result;
+      connection.onversionchange = () => { connection.close(); dbPromise = null; };
+      resolve(connection);
+    };
     req.onerror = () => reject(req.error || new Error('Không mở được IndexedDB.'));
   });
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
-function db(): Promise<IDBDatabase> {
-  if (!dbPromise) dbPromise = openDb();
+export function db(): Promise<IDBDatabase> {
+  if (!dbPromise) dbPromise = openDb().catch(e => { blocked(false); dbPromise = null; throw e; });
   return dbPromise;
 }
 
+export function request<T>(req: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+// Chỉ chờ IDBRequest trong callback; báo thành công sau khi transaction commit.
+export async function transaction<T>(stores: string[], mode: IDBTransactionMode,
+  work: (tx: IDBTransaction) => Promise<T>): Promise<T> {
+  const connection = await db();
+  const tx = connection.transaction(stores, mode);
+  const done = new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error('Giao dịch IDB bị hủy.'));
+  });
+  try {
+    const [value] = await Promise.all([work(tx), done]);
+    return value;
+  } catch (err) {
+    try { tx.abort(); } catch { /* đã đóng */ }
+    throw err;
+  }
+}
+
 function tx<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  return db().then(
-    (d) =>
-      new Promise<T>((resolve, reject) => {
-        const t = d.transaction(store, mode);
-        const req = fn(t.objectStore(store));
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error || new Error('IDB lỗi.'));
-      })
-  );
+  return transaction([store], mode, t => request(fn(t.objectStore(store))));
+}
+
+export function idbDeleteKeys<T>(store: string, keys: string[], guard: (tx: IDBTransaction) => Promise<void>,
+  matches: (value: T, index: number) => boolean): Promise<void> {
+  if (keys.length > 2000) throw new Error('Lô xóa vượt 2.000 khóa.');
+  return transaction([store, 'neuralArchive'], 'readwrite', async tx => {
+    await guard(tx);
+    const records = tx.objectStore(store);
+    await Promise.all(keys.map(async (key, index) => {
+      const row = await request(records.get(key));
+      if (row !== undefined && matches(row, index)) await request(records.delete(key));
+    }));
+  });
 }
 
 /** Thêm 1 bản ghi (append-only). */
@@ -70,6 +115,15 @@ export function idbCount(store: 'kaizen' | 'neural'): Promise<number> {
 
 /** Xóa toàn bộ store — CHỈ gọi khi user bấm tay. */
 export function idbClear(store: 'kaizen' | 'neural'): Promise<void> {
+  if (store === 'neural') {
+    clearGeneration++;
+    return transaction(['neural', 'neuralArchive'], 'readwrite', async tx => {
+      const jobs = tx.objectStore('neuralArchive');
+      await request(tx.objectStore('neural').clear());
+      await request(jobs.clear());
+      await request(jobs.put({ id: 'epoch', value: crypto.randomUUID() }));
+    });
+  }
   return tx(store, 'readwrite', (s) => s.clear()).then(() => undefined);
 }
 
