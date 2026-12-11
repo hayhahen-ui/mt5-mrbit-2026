@@ -5,7 +5,7 @@ import { calcJournalStats, equityCurve, OUTCOME_META } from '../../lib/journal';
 import { analyzeKaizen, analyzeKaizenFull } from '../../lib/kaizen';
 import { KaizenAnalysis } from '../../types';
 import { fmtLocalTime } from '../../lib/time';
-import { entryPnlUsd, fmtUsd, realizedPnlUsd, realizedPnlUsdClean } from '../../lib/account';
+import { entryPnlNetUsd, fmtUsd, realizedPnlNetUsd, realizedPnlNetUsdClean } from '../../lib/account';
 import { verifyRows, decidedStats, reconcile, dataQuality, symbolSubtotals, VerifyRow } from '../../lib/reportVerify';
 import { SharedPanel } from '../SharedPanel';
 import { BenchmarkPanel } from '../BenchmarkPanel';
@@ -74,9 +74,9 @@ export const LogTab: React.FC<LogTabProps> = ({ journal, positions = [], onClear
   const fj = journal.filter((j) => new Date(j.closeTime).getTime() >= cutoff);
   const fs = calcJournalStats(fj);
   // LÃI/LỖ ($) dùng tổng đã loại outlier lot (audit 16/10/2026: 1 lệnh lot 7.58 đảo dấu tổng $)
-  const pnlClean = realizedPnlUsdClean(fj);
+  const pnlClean = realizedPnlNetUsdClean(fj);
   const totalUsd = pnlClean.total;
-  const rawUsd = realizedPnlUsd(fj);
+  const rawUsd = realizedPnlNetUsd(fj);
 
   // REPORT kiểm chứng được (audit 16/10/2026): mở rộng từng thẻ để thấy công thức + lệnh đằng sau
   const [openCard, setOpenCard] = useState<null | 'signals' | 'win' | 'pips' | 'avgR' | 'usd'>(null);
@@ -134,7 +134,7 @@ export const LogTab: React.FC<LogTabProps> = ({ journal, positions = [], onClear
     const rows = journal
       .map(
         (j) =>
-          `<tr><td>${fmtLocalTime(j.closeTime)}</td><td>${j.symbol}</td><td>${j.direction}</td><td>${j.engineName}</td><td>${j.tier}</td><td>${j.lot}</td><td>${j.entryPrice}</td><td>${j.exitPrice}</td><td>${OUTCOME_META[j.outcome].label}</td><td>${j.rMultiple >= 0 ? '+' : ''}${j.rMultiple}R</td><td>${(() => { const u = entryPnlUsd(j); return (u >= 0 ? '+' : '-') + fmtUsd(Math.abs(u)); })()}</td></tr>`
+          `<tr><td>${fmtLocalTime(j.closeTime)}</td><td>${j.symbol}</td><td>${j.direction}</td><td>${j.engineName}</td><td>${j.tier}</td><td>${j.lot}</td><td>${j.entryPrice}</td><td>${j.exitPrice}</td><td>${OUTCOME_META[j.outcome].label}</td><td>${j.rMultiple >= 0 ? '+' : ''}${j.rMultiple}R</td><td>${(() => { const u = entryPnlNetUsd(j); return (u >= 0 ? '+' : '-') + fmtUsd(Math.abs(u)); })()}</td></tr>`
       )
       .join('');
     const reportHtml = `<!DOCTYPE html>
@@ -322,7 +322,7 @@ ${rows}
                   )}
                   {openCard === 'usd' && (
                     <>
-                      {sub('Công thức', `$ = Σ entryPnlUsd = ${fmtUsd(rawUsd)} (thô) − ${fmtUsd(pnlClean.excludedUsd)} (${pnlClean.excludedCount} outlier lot) = ${fmtUsd(totalUsd)}`)}
+                      {sub('Công thức', `$ NET (đã trừ phí) = Σ entryPnlNetUsd = ${fmtUsd(rawUsd)} (thô) − ${fmtUsd(pnlClean.excludedUsd)} (${pnlClean.excludedCount} outlier lot) = ${fmtUsd(totalUsd)}`)}
                       {sub('Theo mã', perSym((s) => `${s.symbol}: ${s.totalUsd >= 0 ? '+' : ''}${fmtUsd(s.totalUsd)} (${s.n} lệnh)`))}
                       <div className="text-[10px] text-slate-500 font-sans">Outlier = lot gấp 10 lần trung vị — đã loại khỏi tổng, đánh dấu ⚠lot dưới bảng.</div>
                     </>
@@ -534,7 +534,7 @@ ${rows}
                     <td className={`text-right font-bold ${j.rMultiple >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                       {j.rMultiple >= 0 ? '+' : ''}{j.rMultiple}R
                     </td>
-                    {(() => { const usd = entryPnlUsd(j); return (
+                    {(() => { const usd = entryPnlNetUsd(j); return (
                     <td className={`text-right font-bold ${usd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                       {usd >= 0 ? '+' : '-'}{fmtUsd(Math.abs(usd))}
                     </td>); })()}

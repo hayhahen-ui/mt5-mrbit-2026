@@ -16,7 +16,7 @@ import { ResearchTab } from './components/tabs/ResearchTab';
 import DataFlowTab from './components/tabs/DataFlowTab';
 import { getGroupId, getDeviceId, pushShared, lastPushedTs, markPushed } from './lib/groupSync';
 import { pushOpenedPositions, pushClosedPosition, pushUpdatedPosition, pushAccountState } from './lib/serverSync';
-import { entryPnlUsd, livePnlUsd, pipSizeOf } from './lib/account';
+import { entryPnlNetUsd, livePnlUsd, livePnlNetUsd, feeRoundTripUsd, usdCutFloor, pipSizeOf } from './lib/account';
 import { LogTab } from './components/tabs/LogTab';
 import { JournalTab } from './components/tabs/JournalTab';
 import { HelpTab } from './components/tabs/HelpTab';
@@ -28,7 +28,7 @@ import { ChartPanel } from './components/ChartPanel';
 import { DashboardStrip } from './components/DashboardStrip';
 import { findLatestKaizenFor, linkKaizenOutcome, clearKaizen, loadKaizen } from './lib/kaizen';
 import { resetAllLocalData, markResetTime, getResetMark } from './lib/reset';
-import { loadStartBalance, saveStartBalance, realizedPnlUsd } from './lib/account';
+import { loadStartBalance, saveStartBalance, realizedPnlNetUsd } from './lib/account';
 import { loadPositions, savePositions, DEFAULT_AUTO_CLOSE, POSITIONS_KEY, positionMargin } from './lib/positions';
 
 /** Mặc định tự động đóng cho lệnh mới — lưu localStorage */
@@ -85,8 +85,8 @@ export const App: React.FC = () => {
       /* bỏ qua */
     }
   };
-  /** Balance/Equity THẬT của tài khoản vốn ảo */
-  const realizedPnl = realizedPnlUsd(journal);
+  /** Balance/Equity THẬT của tài khoản vốn ảo — NET (đã trừ phí, Wave 1) */
+  const realizedPnl = realizedPnlNetUsd(journal);
   const floatingPnl = positions.reduce((a, p) => a + (p.pnl || 0), 0);
   const liveBalance = Number((startBalance + realizedPnl).toFixed(2));
   const liveEquity = Number((liveBalance + floatingPnl).toFixed(2));
@@ -128,7 +128,7 @@ export const App: React.FC = () => {
     const push = () => {
       const js = journalRef.current;
       const ps = positionsRef.current;
-      const realized = realizedPnlUsd(js);
+      const realized = realizedPnlNetUsd(js);
       const floating = Number(ps.reduce((a, p) => a + (p.pnl || 0), 0).toFixed(2));
       const bal = loadStartBalance();
       pushAccountState({
@@ -231,8 +231,9 @@ export const App: React.FC = () => {
         // nếu không thì đóng băng P&L cũ, không tính bằng giá mock.
         const fresh = curAsset.dataSource !== 'OFFLINE' && !!curAsset.updatedAt && Date.now() - curAsset.updatedAt < 15 * 60_000;
         if (!fresh) return p;
-        // Dùng livePnlUsd dùng chung (bug 14/10: công thức inline cũ đánh giá thấp XAUUSD 100 lần)
-        const pnl = livePnlUsd(p.symbol, p.type, p.entryPrice, curAsset.price, p.lot);
+        // P&L thả nổi NET (gross − phí khứ hồi, Wave 1) để Equity khớp Balance NET.
+        // Công thức gross dùng chung livePnlUsd (bug 14/10: inline cũ đánh giá thấp XAUUSD 100 lần)
+        const pnl = livePnlNetUsd(p.symbol, p.type, p.entryPrice, curAsset.price, p.lot);
         const pipSize = pipSizeOf(p.symbol);
         const diff = p.type === 'BUY' ? curAsset.price - p.entryPrice : p.entryPrice - curAsset.price;
         const pips = diff / pipSize;
@@ -377,7 +378,7 @@ export const App: React.FC = () => {
         pushShared([{
           ts: Date.now(), type: 'trade', symbol: entry.symbol, direction: entry.direction,
           entry: entry.entryPrice, exit: entry.exitPrice, lot: entry.lot,
-          pnl: undefined, pnlUsd: entryPnlUsd(entry), rMultiple: entry.rMultiple, outcome: entry.outcome, note: entry.note,
+          pnl: undefined, pnlUsd: entryPnlNetUsd(entry), rMultiple: entry.rMultiple, outcome: entry.outcome, note: entry.note,
         }]).catch(() => { /* lặng lẽ */ });
       }
     } catch { /* noop */ }
@@ -425,11 +426,19 @@ export const App: React.FC = () => {
       const pnlLive = livePnlUsd(p.symbol, p.type, p.entryPrice, px, p.lot);
       const hitTp = p.type === 'BUY' ? px >= p.tp : px <= p.tp;
       const hitSl = p.type === 'BUY' ? px <= p.sl : px >= p.sl;
-      // ĂN NON / CẮT LỖ SỚM dùng pnlLive — ưu tiên cao nhất
-      if (ac.tpUsd != null && ac.tpUsd > 0 && pnlLive >= ac.tpUsd) {
-        handleCloseWithOutcome(p.id, 'TP', 'auto', `ăn-non +$${ac.tpUsd}`, px);
-      } else if (ac.slUsd != null && ac.slUsd > 0 && pnlLive <= -ac.slUsd) {
-        handleCloseWithOutcome(p.id, 'SL', 'auto', `cắt-lỗ-sớm -$${ac.slUsd}`, px);
+      // ĂN NON / CẮT LỖ SỚM: ngưỡng $ so với P&L GROSS (bài học A1 Trade.2026 —
+      // so với net thì phí giết lệnh ngay tick đầu), nhưng ngưỡng hiệu dụng
+      // không được nhỏ hơn sàn 2× chi phí khứ hồi (usdCutFloor). Lý do đóng
+      // ghi đủ gross/phí/net để sổ đối chiếu được.
+      const fee = feeRoundTripUsd(p.symbol, p.lot);
+      const floor = usdCutFloor(p.symbol, p.lot);
+      const tpUsdEff = ac.tpUsd != null && ac.tpUsd > 0 ? Math.max(ac.tpUsd, floor) : null;
+      const slUsdEff = ac.slUsd != null && ac.slUsd > 0 ? Math.max(ac.slUsd, floor) : null;
+      const netTxt = `gross ${pnlLive >= 0 ? '+' : '-'}$${Math.abs(pnlLive).toFixed(2)}, phí $${fee.toFixed(2)}, net ${pnlLive - fee >= 0 ? '+' : '-'}$${Math.abs(pnlLive - fee).toFixed(2)}`;
+      if (tpUsdEff != null && pnlLive >= tpUsdEff) {
+        handleCloseWithOutcome(p.id, 'TP', 'auto', `ăn-non +$${tpUsdEff} (${netTxt})`, px);
+      } else if (slUsdEff != null && pnlLive <= -slUsdEff) {
+        handleCloseWithOutcome(p.id, 'SL', 'auto', `cắt-lỗ-sớm -$${slUsdEff} (${netTxt})`, px);
       } else if (ac.tp && hitTp) {
         handleCloseWithOutcome(p.id, 'TP', 'auto', 'auto-TP', px);
       } else if (ac.sl && hitSl) {
@@ -537,7 +546,7 @@ export const App: React.FC = () => {
               for (const j of js) entries.push({
                 ts: new Date(j.closeTime).getTime() || Date.now(), type: 'trade',
                 symbol: j.symbol, direction: j.direction, entry: j.entryPrice, exit: j.exitPrice,
-                lot: j.lot, pnlUsd: entryPnlUsd(j), rMultiple: j.rMultiple, outcome: j.outcome,
+                lot: j.lot, pnlUsd: entryPnlNetUsd(j), rMultiple: j.rMultiple, outcome: j.outcome,
                 note: `[auto] ${j.tier || ''} ${j.engineName || ''}`.trim(),
               });
               for (const pos of ps) entries.push({
