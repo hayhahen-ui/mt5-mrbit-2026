@@ -5,7 +5,7 @@ import { fetchAllQuotes, fetchGoldQuote, fetchKrakenHistory } from '../lib/marke
 import { Quote } from '../types';
 import { getTdKey, tdCandles, TD_LIST, TD_QUOTE_LIST, tdHasQuota, sleep, TD_GAP_MS, recordTdError, clearTdError } from '../lib/twelvedata';
 import { mergeTdCandles } from '../lib/tdStore';
-import { getGhPat, ghAutoSync, ghSyncNow } from '../lib/ghSync';
+import { getGhPat, ghAutoSync, ghSyncNow, ghSyncStatus } from '../lib/ghSync';
 import { migrateKaizenToIdb } from '../lib/kaizen';
 import { migrateNeuralToIdb } from '../lib/neural/repository';
 import { recordPricePoints } from '../lib/priceHistory';
@@ -24,6 +24,8 @@ import { computeMacroOnly } from '../lib/research/directionScore';
 import { getCachedOutlook, findSentiment } from '../lib/sentiment';
 import { getGoldFlow } from '../lib/research/useDirectionScores';
 import { fetchGoldFlows } from '../lib/research/goldFlows';
+
+let requestedPersistence = false;
 
 export interface MarketDataState {
   assets: Asset[];
@@ -189,7 +191,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
         const highNews = (news || []).filter((e) => e.impact === 'HIGH');
         const newsHigh = highNews.length;
         const newsTop = highNews.slice(0, 12).map((e) => `${e.currency} ${e.title}`);
-        maybeForexSnapshot(realPrices, newsHigh, newsTop);
+        maybeForexSnapshot(realPrices, newsHigh, newsTop, ghSyncStatus());
       } catch { /* không để journal làm hỏng luồng giá */ }
 
       setState((prev) => {
@@ -303,6 +305,10 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
   // Seed lịch sử + nạp tin tức lần đầu
   useEffect(() => {
     let cancelled = false;
+    if (!requestedPersistence && navigator.storage?.persist) {
+      requestedPersistence = true;
+      navigator.storage.persist().catch(() => { /* Quyền lưu bền tùy trình duyệt. */ });
+    }
     (async () => {
       // Di trú nhật ký nặng sang IndexedDB (1 lần, không mất dữ liệu)
       migrateKaizenToIdb().catch(() => { /* noop */ });

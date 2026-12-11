@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { HardDrive, AlertTriangle, CloudUpload, Trash2, Database, ChevronDown } from 'lucide-react';
 import {
-  localStorageUsage, ghRemoteSizeCache, getGhPat, ghSyncNow, ghRefreshRemoteSize,
+  localStorageUsage, ghRemoteSizeCache, getGhPat, ghSyncNow, ghRefreshRemoteSize, ghSyncStatus, ghSyncStateError,
 } from '../lib/ghSync';
-import { clearJournal, getForexJournal } from '../lib/forexJournal';
+import { clearJournal, getForexJournal, lastSnapAt } from '../lib/forexJournal';
 import { kaizenStoreStats } from '../lib/kaizen';
-import { neuralStoreStats } from '../lib/neural/repository';
+import { neuralStoreStats, neuralCapacity, NEURAL_WARN_RECORDS, NEURAL_MAX_RECORDS } from '../lib/neural/repository';
 import { storageQuota } from '../lib/idb';
 
 /**
@@ -13,7 +13,7 @@ import { storageQuota } from '../lib/idb';
  * - localStorage (~5MB): cache nóng + cấu hình — thanh % + báo đầy >85%.
  * - IndexedDB (hàng GB): nhật ký Kaizen/Neural đầy đủ — kho lạnh trên cùng máy.
  * - GitHub nhánh data: bản sao masterdata trên cloud.
- * Luật: chỉ user bấm tay mới xóa — hệ thống không bao giờ tự xóa.
+ * Snapshot đã xác minh có thể xoay khi journal đầy.
  */
 export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }) => {
   const [usage, setUsage] = useState(() => localStorageUsage());
@@ -54,6 +54,12 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
   };
 
   const remote = ghRemoteSizeCache();
+  const sync = ghSyncStatus();
+  const checkpointError = ghSyncStateError();
+  const neural = neuralCapacity();
+  const neuralColor = neural.full ? 'text-red-300'
+    : neural.count !== null && neural.count >= NEURAL_WARN_RECORDS ? 'text-amber-300' : 'text-slate-400';
+  const fmtTime = (at: number | string) => at ? new Date(at).toLocaleString('vi-VN') : 'chưa có';
   const pct = usage.pct;
   const color = pct > 85 ? 'bg-red-500' : pct > 60 ? 'bg-amber-400' : 'bg-emerald-500';
   const textColor = pct > 85 ? 'text-red-300' : pct > 60 ? 'text-amber-200' : 'text-slate-400';
@@ -72,6 +78,12 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
       const r = await ghSyncNow();
       await ghRefreshRemoteSize().catch(() => null);
       if (!confirm(`Đã đẩy ${r.pushed} snapshot lên GitHub. Bấm OK để XÓA kho local giải phóng bộ nhớ.`)) return;
+      const checkpoint = ghSyncStatus();
+      const verified = new Set(checkpoint.verified);
+      if (getForexJournal().some((s) => !verified.has(s.backupId ?? s.at))) {
+        alert('Có snapshot chưa xác minh trên GitHub. Hãy đồng bộ lại trước khi xóa.');
+        return;
+      }
       clearJournal();
       refresh();
       onChanged?.();
@@ -103,6 +115,16 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
         <span className="font-mono text-slate-500">)</span>
       </div>
 
+      <div className="space-y-1 text-[10px] font-mono text-slate-400">
+        <div>Snapshot cuối {fmtTime(lastSnapAt())} · Sync GitHub cuối {fmtTime(sync.lastOk)}
+          {' · '}Đã sao lưu tới {fmtTime(sync.lastAt)}</div>
+        {checkpointError && <div role="alert" className="text-red-300">{checkpointError}</div>}
+        <div className={neuralColor}>Neural IndexedDB {neural.count?.toLocaleString('vi-VN') ?? 'chưa xác định'}
+          {' / '}{NEURAL_MAX_RECORDS.toLocaleString('vi-VN')} bản
+          {neural.full ? ' · Đã dừng ghi' : neural.count !== null && neural.count >= NEURAL_WARN_RECORDS && ' · Gần chạm trần'}
+        </div>
+      </div>
+
       {showKeys && (
         <div className="rounded-lg bg-slate-900/60 border border-slate-800 p-2.5 space-y-1 text-[10px] font-mono">
           <div className="text-slate-400 font-bold mb-1">localStorage — cache nóng + cấu hình:</div>
@@ -118,7 +140,7 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
           {idb.map((r) => (
             <div key={r.k} className="flex justify-between text-slate-500">
               <span>{r.k}: {r.cold} bản lạnh + {r.hot} nóng</span>
-              <span className="shrink-0">{fmtB(r.bytes)}</span>
+              <span className="shrink-0">{fmtB(r.bytes)} (ước tính)</span>
             </div>
           ))}
           {quota && quota.quota > 0 && (
@@ -138,7 +160,7 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
       {!showKeys && idb.length > 0 && (
         <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-500">
           <Database size={10} />
-          IndexedDB: {idb.map((r) => `${r.k} ${r.cold + r.hot} bản (${fmtB(r.bytes)})`).join(' · ')}
+          IndexedDB: {idb.map((r) => `${r.k} ${r.cold} bản lạnh (${fmtB(r.bytes)}, ước tính)`).join(' · ')}
           {remote && <span>· GitHub: {remote.files} file, {kb(remote.bytes)}</span>}
         </div>
       )}

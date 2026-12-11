@@ -1,5 +1,5 @@
 import { NeuralRecord } from './contracts';
-import { idbAdd, idbPut, idbGetAll, idbClear, idbSizeEstimate } from '../idb';
+import { idbCount, idbGetAll, idbClear, idbSizeEstimate } from '../idb';
 
 /**
  * neural/repository.ts — 2 tầng lưu trữ (như Kaizen):
@@ -13,9 +13,78 @@ const KEY = 'nexuspilot-neural-v1';
 const HOT = 200;
 const MIGRATED_KEY = 'nexuspilot-neural-migrated-v1';
 
+export const NEURAL_MAX_RECORDS = 200_000;
+export const NEURAL_WARN_RECORDS = 160_000;
+let coldCount: number | null = null;
+let pendingWrites = 0;
+let clearGeneration = 0;
+let counting: Promise<void> | undefined;
+
+function refreshCount(): Promise<void> {
+  if (!counting) {
+    counting = idbCount('neural').then((n) => { coldCount = n; })
+      .catch(() => { /* Chưa biết số lượng. Lần sau thử lại. */ })
+      .finally(() => { counting = undefined; });
+  }
+  return counting;
+}
+
+export function neuralCapacity() {
+  return { count: coldCount, full: coldCount !== null && coldCount >= NEURAL_MAX_RECORDS };
+}
+
 type StoredRecord = NeuralRecord & { id: string };
 const toStored = (rec: NeuralRecord): StoredRecord =>
   ({ ...JSON.parse(JSON.stringify(rec)), id: rec.snapshot.setupId } as StoredRecord);
+
+// idbCount dùng bộ mở DB chung để khởi tạo schema. Cần dùng cùng một
+// transaction cho count + put để hai tab không cùng lấy chỗ trống cuối.
+let writer: Promise<IDBDatabase> | undefined;
+function writerDb(): Promise<IDBDatabase> {
+  if (!writer) {
+    writer = new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('nexuspilot-v1');
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => { db.close(); writer = undefined; };
+        resolve(db);
+      };
+      req.onerror = () => reject(req.error);
+    }).catch((e) => { writer = undefined; throw e; });
+  }
+  return writer;
+}
+
+async function writeCold(record: StoredRecord): Promise<boolean> {
+  const generation = clearGeneration;
+  pendingWrites++;
+  try {
+    if (coldCount === null) await refreshCount();
+    if (coldCount === null) return false;
+    const db = await writerDb();
+    if (generation !== clearGeneration) return false;
+    return await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction('neural', 'readwrite');
+      const store = tx.objectStore('neural');
+      const count = store.count();
+      let added = 0;
+      let written = false;
+      count.onsuccess = () => {
+        if (count.result >= NEURAL_MAX_RECORDS) return;
+        const key = store.getKey(record.id);
+        key.onsuccess = () => {
+          added = key.result === undefined ? 1 : 0;
+          store.put(record);
+          written = true;
+        };
+      };
+      tx.oncomplete = () => { coldCount = count.result + added; resolve(written); };
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    pendingWrites--;
+  }
+}
 
 export function loadNeuralRecords(): NeuralRecord[] {
   try {
@@ -28,11 +97,12 @@ export function loadNeuralRecords(): NeuralRecord[] {
   }
 }
 
-function saveHot(records: NeuralRecord[]): void {
+function saveHot(records: NeuralRecord[]): boolean {
   try {
-    localStorage.setItem(KEY, JSON.stringify(records.slice(-HOT)));
+    localStorage.setItem(KEY, JSON.stringify(records));
+    return true;
   } catch {
-    /* kho đầy — giữ nguyên dữ liệu cũ, không tự xóa */
+    return false;
   }
 }
 
@@ -61,24 +131,25 @@ export async function migrateNeuralToIdb(): Promise<number> {
   const movedIds = new Set<string>();
   for (const r of cold) {
     try {
-      await idbAdd('neural', toStored(r));
+      if (!await writeCold(toStored(r))) break;
       movedIds.add(r.snapshot.setupId);
-    } catch {
-      try { await idbPut('neural', toStored(r)); movedIds.add(r.snapshot.setupId); } catch { /* giữ lại local */ }
-    }
+    } catch { break; }
   }
-  if (movedIds.size === 0) return 0; // IDB không dùng được → không cắt gì cả
-  const remaining = all.filter((r) => !movedIds.has(r.snapshot.setupId));
-  saveHot(remaining);
-  try { localStorage.setItem(MIGRATED_KEY, '1'); } catch { /* noop */ }
+  if (!movedIds.size) return 0;
+  const remaining = loadNeuralRecords().filter((r) => !movedIds.has(r.snapshot.setupId));
+  if (!saveHot(remaining)) return 0;
+  if (remaining.length <= HOT) {
+    try { localStorage.setItem(MIGRATED_KEY, '1'); } catch { /* noop */ }
+  }
   return movedIds.size;
 }
 
 export function clearNeuralRecords(): void {
+  clearGeneration++;
   try {
     localStorage.removeItem(KEY);
   } catch { /* noop */ }
-  idbClear('neural').catch(() => { /* noop */ });
+  idbClear('neural').then(refreshCount).catch(() => { /* noop */ });
 }
 
 /**
@@ -86,12 +157,18 @@ export function clearNeuralRecords(): void {
  * Deep-copy snapshot để đảm bảo bất biến (T04).
  */
 export function saveNeuralRecord(rec: NeuralRecord): boolean {
+  if (coldCount === null) void refreshCount();
+  if (coldCount !== null && coldCount + pendingWrites >= NEURAL_MAX_RECORDS) {
+    if (coldCount >= NEURAL_MAX_RECORDS) void refreshCount(); // Có thể user đã reset ở tab khác.
+    return false;
+  }
   const all = loadNeuralRecords();
   if (all.some((r) => r.snapshot.dedupKey === rec.snapshot.dedupKey)) return false;
   const frozen: NeuralRecord = JSON.parse(JSON.stringify(rec));
-  all.push(frozen);
-  saveHot(all);
-  idbAdd('neural', toStored(frozen)).catch(() => idbPut('neural', toStored(frozen)).catch(() => { /* noop */ }));
+  // Giữ các bản cũ còn chờ di trú.
+  const hot = all.length > HOT ? all : all.slice(1 - HOT);
+  saveHot([...hot, frozen]);
+  void writeCold(toStored(frozen)).catch(() => { /* Còn bản nóng. */ });
   return true;
 }
 
@@ -106,6 +183,7 @@ export function countNeuralRecords(): number {
 
 /** Thống kê kho cho đồng hồ bộ nhớ. */
 export async function neuralStoreStats(): Promise<{ hot: number; cold: number; coldBytes: number }> {
+  await refreshCount();
   const est = await idbSizeEstimate('neural').catch(() => ({ count: 0, bytes: 0 }));
   return { hot: loadNeuralRecords().length, cold: est.count, coldBytes: est.bytes };
 }
