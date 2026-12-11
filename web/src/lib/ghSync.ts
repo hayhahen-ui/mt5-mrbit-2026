@@ -31,18 +31,36 @@ export function setGhAutoSync(v: boolean) {
   try { localStorage.setItem(AUTO_KEY, v ? '1' : '0'); } catch { /* noop */ }
 }
 
-interface SyncState { lastAt: number; lastOk: string; pushed: number }
+interface SyncState {
+  lastAt: number;
+  floorAt: number;
+  lastOk: string;
+  pushed: number;
+  verified: (string | number)[]; // Chỉ cần giữ khóa của các snapshot còn trong kho local.
+}
 function getSyncState(): SyncState {
+  const empty: SyncState = { lastAt: 0, floorAt: 0, lastOk: '', pushed: 0, verified: [] };
   try {
-    const raw = localStorage.getItem(SYNC_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch { /* noop */ }
-  return { lastAt: 0, lastOk: '', pushed: 0 };
+    const old = JSON.parse(localStorage.getItem(SYNC_KEY) || 'null');
+    if (old) return { ...empty, ...old, verified: Array.isArray(old.verified) ? old.verified : [] };
+  } catch { /* Chưa có checkpoint đọc được. */ }
+  return empty;
 }
+let checkpointError = '';
+export function ghSyncStateError(): string { return checkpointError; }
 function setSyncState(s: SyncState) {
-  try { localStorage.setItem(SYNC_KEY, JSON.stringify(s)); } catch { /* noop */ }
+  try {
+    localStorage.setItem(SYNC_KEY, JSON.stringify(s));
+    checkpointError = '';
+  } catch {
+    checkpointError = 'Không lưu được checkpoint GitHub vào localStorage. Hãy đồng bộ lại.';
+    throw new Error(checkpointError);
+  }
 }
-export function ghSyncStatus(): SyncState { return getSyncState(); }
+export function ghSyncStatus() {
+  const state = getSyncState();
+  return { ...state, syncedThroughAt: state.lastAt };
+}
 
 async function gh(path: string, pat: string, init?: RequestInit): Promise<any> {
   const r = await fetch(`https://api.github.com${path}`, {
@@ -88,66 +106,70 @@ function dayPath(at: number): string {
   return `forex/${ymd}.jsonl`;
 }
 
-/**
- * Đẩy các snapshot mới (at > lastAt) lên nhánh data.
- * Trả về số snapshot đã đẩy.
- */
+/** Ghi checkpoint riêng cho từng file đã được GitHub xác nhận. */
 export async function ghSyncNow(): Promise<{ pushed: number; path: string }> {
   const pat = getGhPat();
   if (!pat) throw new Error('Chưa nhập GitHub PAT.');
   await ensureDataBranch(pat);
-  const st = getSyncState();
-  const fresh = getForexJournal().filter((s) => s.at > st.lastAt);
-  if (fresh.length === 0) return { pushed: 0, path: '' };
-
-  // Gom theo ngày (thường chỉ 1 file)
+  const previous = getSyncState();
+  const journal = getForexJournal();
+  const localKeys = new Set(journal.map((s) => s.backupId ?? s.at));
+  const verified = new Set(previous.verified.filter((key) => localKeys.has(key)));
   const byDay = new Map<string, ForexSnap[]>();
-  for (const s of fresh) {
-    const p = dayPath(s.at);
-    if (!byDay.has(p)) byDay.set(p, []);
-    byDay.get(p)!.push(s);
+  for (const s of journal) {
+    if (verified.has(s.backupId ?? s.at)) continue;
+    const path = dayPath(s.at);
+    if (!byDay.has(path)) byDay.set(path, []);
+    byDay.get(path)!.push(s);
   }
 
+  let pushed = 0;
   let lastPath = '';
   for (const [path, snaps] of byDay) {
-    const lines = snaps.map((s) => JSON.stringify(s)).join('\n') + '\n';
     let sha: string | undefined;
     let existing = '';
     try {
       const cur = await gh(`/repos/${REPO}/contents/${path}?ref=${BRANCH}`, pat);
       sha = cur.sha;
-      existing = b64decode(cur.content || '');
+      if (typeof cur.content !== 'string' || cur.encoding !== 'base64') {
+        throw new Error('GitHub chưa trả đủ nội dung file để xác minh.');
+      }
+      existing = b64decode(cur.content);
       if (existing && !existing.endsWith('\n')) existing += '\n';
-    } catch (e: any) {
-      if (!String(e.message || '').includes('404')) throw e; // file chưa có → tạo mới
+    } catch (e) {
+      if (!(e instanceof Error && e.message.startsWith('GitHub 404:'))) throw e;
     }
-    // Chống trùng: bỏ snapshot đã có trong file (so at)
-    const have = new Set(
-      existing.split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l).at; } catch { return -1; } })
-    );
-    const newLines = snaps.filter((s) => !have.has(s.at)).map((s) => JSON.stringify(s)).join('\n');
-    if (!newLines) continue;
-    const content = b64encode(existing + newLines + '\n');
-    await gh(`/repos/${REPO}/contents/${path}`, pat, {
-      method: 'PUT',
-      body: JSON.stringify({
-        message: `masterdata forex ${path} (+${snaps.length} snapshots)`,
-        content,
-        branch: BRANCH,
-        ...(sha ? { sha } : {}),
-      }),
+    // Cùng timestamp vẫn có thể là hai snapshot khác nhau.
+    const have = new Set(existing.split('\n'));
+    const missing = snaps.map((s) => JSON.stringify(s)).filter((line) => !have.has(line));
+    if (missing.length) {
+      const content = b64encode(existing + missing.join('\n') + '\n');
+      await gh(`/repos/${REPO}/contents/${path}`, pat, {
+        method: 'PUT',
+        body: JSON.stringify({
+          message: `masterdata forex ${path} (+${missing.length} snapshots)`,
+          content, branch: BRANCH, ...(sha ? { sha } : {}),
+        }),
+      });
+    }
+    for (const s of snaps) verified.add(s.backupId ?? s.at);
+    // Một tab khác có thể đã đẩy file khác trong lúc chờ mạng.
+    const latest = getSyncState();
+    for (const key of latest.verified) {
+      if (localKeys.has(key)) verified.add(key);
+    }
+    const times = snaps.map((s) => s.at);
+    setSyncState({
+      lastAt: Math.max(latest.floorAt ? latest.lastAt : 0, ...times),
+      floorAt: Math.min(latest.floorAt || Infinity, ...times),
+      lastOk: new Date().toISOString(),
+      pushed: latest.pushed + missing.length,
+      verified: [...verified],
     });
+    pushed += missing.length;
     lastPath = path;
   }
-
-  const maxAt = Math.max(...fresh.map((s) => s.at));
-  const nst: SyncState = {
-    lastAt: maxAt,
-    lastOk: new Date().toISOString(),
-    pushed: st.pushed + fresh.length,
-  };
-  setSyncState(nst);
-  return { pushed: fresh.length, path: lastPath };
+  return { pushed, path: lastPath };
 }
 
 /** Liệt kê file masterdata trên nhánh data (để hiển thị dung lượng). */

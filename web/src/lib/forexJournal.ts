@@ -1,16 +1,26 @@
 /**
- * forexJournal.ts — NHẬT KÝ DỮ LIỆU FOREX (append-only, localStorage).
+ * forexJournal.ts — NHẬT KÝ DỮ LIỆU FOREX (localStorage).
  * Mỗi 15 phút chụp 1 snapshot: giá + heatmap đa khung tự tính + tâm lý MyFxBook + tin HIGH.
- * Không bao giờ tự xóa — chỉ cắt trần 192 bản ghi (~48 giờ).
+ * Khi đầy, chỉ xoay phần lịch sử đã xác minh trên GitHub.
  */
 import { heatmap, HEATMAP_SYMBOLS, HEATMAP_TFS } from './priceHistory';
 import { getCachedOutlook } from './sentiment';
 
 const KEY = 'nexuspilot-forex-journal-v1';
 const SNAP_GAP_MS = 15 * 60_000;
-export const MAX_SNAPS = 672; // ~7 ngày — đầy thì DỪNG GHI + báo user, KHÔNG tự xóa
+export const MAX_SNAPS = 672;
+export const KEEP_LOCAL_SNAPS = 192;
+
+type SnapKey = string | number;
+interface BackupWindow {
+  floorAt: number;
+  syncedThroughAt: number;
+  verified?: readonly SnapKey[];
+}
 
 export interface ForexSnap {
+  rotated?: true; // Đánh dấu cửa sổ xuất local kể từ lần xoay gần nhất.
+  backupId?: string; // Phân biệt hai lần chụp cùng mili giây, kể cả sau khi xóa kho.
   at: number;
   prices: Record<string, number>;
   /** { SYM: { minutes: pct|null } } */
@@ -30,12 +40,29 @@ function read(): ForexSnap[] {
   } catch { return []; }
 }
 
-function write(a: ForexSnap[]) {
-  try { localStorage.setItem(KEY, JSON.stringify(a)); } catch { /* bỏ qua */ }
+/** Trả về các bản cần GIỮ, theo nguyên thứ tự ghi. */
+export function planRotation<T extends { at: number; backupId?: string }>(
+  snaps: T[], floorAt: number, syncedThroughAt: number, keepLocal: number, maxSnaps: number,
+  verified?: ReadonlySet<SnapKey>,
+): T[] {
+  if (snaps.length < maxSnaps || keepLocal >= snaps.length ||
+      !Number.isFinite(floorAt) || floorAt <= 0 || !Number.isFinite(syncedThroughAt) ||
+      syncedThroughAt < floorAt) return snaps;
+  const newest = new Set(snaps.map((_, i) => i)
+    .sort((a, b) => snaps[b].at - snaps[a].at || b - a)
+    .slice(0, Math.max(0, keepLocal)));
+  return snaps.filter((s, i) => newest.has(i) || !(floorAt <= s.at && s.at <= syncedThroughAt) ||
+    (verified !== undefined && !verified.has(s.backupId ?? s.at)));
 }
 
 export function getForexJournal(): ForexSnap[] {
   return read();
+}
+
+export function journalForExport(): ForexSnap[] {
+  const journal = read();
+  if (!journal.some((s) => s.rotated)) return journal;
+  return journal.sort((a, b) => a.at - b.at).slice(-KEEP_LOCAL_SNAPS);
 }
 
 export function lastSnapAt(): number {
@@ -51,6 +78,7 @@ function buildSnap(prices: Record<string, number>, newsHigh: number, newsTop: st
     if (row) sentiment[s] = { l: row.longPct, s: row.shortPct };
   }
   return {
+    backupId: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'),
     at: Date.now(),
     prices: { ...prices },
     heat: heatmap(),
@@ -61,23 +89,28 @@ function buildSnap(prices: Record<string, number>, newsHigh: number, newsTop: st
 }
 
 /** Chụp snapshot nếu đã quá 15 phút — trả về snap mới hoặc null (đầy kho cũng null). */
-export function maybeForexSnapshot(prices: Record<string, number>, newsHigh: number, newsTop: string[] = []): ForexSnap | null {
+export function maybeForexSnapshot(prices: Record<string, number>, newsHigh: number, newsTop: string[] = [], sync?: BackupWindow): ForexSnap | null {
   if (Date.now() - lastSnapAt() < SNAP_GAP_MS) return null;
-  return takeForexSnapshot(prices, newsHigh, newsTop);
+  return takeForexSnapshot(prices, newsHigh, newsTop, sync);
 }
 
-/** Kho đã đầy chưa (đầy → dừng ghi, giữ 100% dữ liệu cũ, chờ user). */
+/** Kho đã chạm ngưỡng xoay chưa? */
 export function isJournalFull(): boolean {
   return read().length >= MAX_SNAPS;
 }
 
-/** Chụp ngay 1 snapshot (nút tay). Trả null nếu kho đã đầy (không tự xóa). */
-export function takeForexSnapshot(prices: Record<string, number>, newsHigh: number, newsTop: string[] = []): ForexSnap | null {
+/** Chụp ngay 1 snapshot (nút tay). Xoay và ghi bằng một lần setItem. */
+export function takeForexSnapshot(prices: Record<string, number>, newsHigh: number, newsTop: string[] = [], sync?: BackupWindow): ForexSnap | null {
   const a = read();
-  if (a.length >= MAX_SNAPS) return null; // DỪNG — không shift xóa dữ liệu cũ
+  const kept = sync && a.length >= MAX_SNAPS
+    ? planRotation(a, sync.floorAt, sync.syncedThroughAt, KEEP_LOCAL_SNAPS, MAX_SNAPS,
+        sync.verified && new Set(sync.verified))
+    : a;
+  if (kept.length >= MAX_SNAPS) return null;
   const snap = buildSnap(prices, newsHigh, newsTop);
-  a.push(snap);
-  write(a);
+  if (kept.length < a.length) snap.rotated = true;
+  try { localStorage.setItem(KEY, JSON.stringify([...kept, snap])); }
+  catch { return null; }
   return snap;
 }
 

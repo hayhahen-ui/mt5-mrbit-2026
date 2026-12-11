@@ -5,10 +5,11 @@ import {
   priceHistorySize,
 } from '../lib/priceHistory';
 import { Download, Trash2, AlertTriangle } from 'lucide-react';
+import { ghSyncStatus } from '../lib/ghSync';
 import { StorageMeter } from './StorageMeter';
 import {
-  getForexJournal, lastSnapAt, takeForexSnapshot, heatBias, ForexSnap,
-  isJournalFull, clearJournal, journalSize, MAX_SNAPS,
+  getForexJournal, journalForExport, lastSnapAt, takeForexSnapshot, heatBias, ForexSnap,
+  KEEP_LOCAL_SNAPS, clearJournal, journalSize, MAX_SNAPS,
 } from '../lib/forexJournal';
 
 function cellColor(v: number | null): string {
@@ -34,14 +35,15 @@ function fmtTime(t: number): string {
 
 /**
  * NHẬT KÝ DỮ LIỆU FOREX — heatmap đa khung tự tính từ giá thật app thu thập
- * + snapshot 15 phút (giá/heatmap/sentiment/tin HIGH), append-only.
+ * + snapshot 15 phút (giá/heatmap/sentiment/tin HIGH).
  */
 export const ForexJournalPanel: React.FC = () => {
   const [hm, setHm] = useState(() => heatmap());
   const [counts, setCounts] = useState<Record<string, number>>(() => pointCounts());
   const [journal, setJournal] = useState<ForexSnap[]>(() => getForexJournal());
   const [showHist, setShowHist] = useState(false);
-  const [, force] = useState(0);
+  const full = journal.length >= MAX_SNAPS;
+  const sync = ghSyncStatus();
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -54,16 +56,12 @@ export const ForexJournalPanel: React.FC = () => {
 
   const handleSnap = () => {
     try {
-      const r = takeForexSnapshot(latestPrices(), 0);
-      if (!r) { alert('Kho snapshot đã đầy — hãy xuất dữ liệu ra file trước khi xóa.'); return; }
+      const r = takeForexSnapshot(latestPrices(), 0, [], ghSyncStatus());
+      if (!r) { alert('Chưa ghi được snapshot. Kiểm tra dung lượng và mốc sao lưu GitHub.'); return; }
       setJournal(getForexJournal());
       setHm(heatmap());
-      setFull(isJournalFull());
-      force((x) => x + 1);
     } catch { /* noop */ }
   };
-
-  const [full, setFull] = useState(() => isJournalFull());
 
   const dl = (name: string, text: string, type: string) => {
     const b = new Blob([text], { type });
@@ -79,13 +77,13 @@ export const ForexJournalPanel: React.FC = () => {
     const rawHist = (() => { try { return localStorage.getItem('nexuspilot-pricehist-v1'); } catch { return null; } })();
     dl(`forex-masterdata-${stamp()}.json`, JSON.stringify({
       exportedAt: new Date().toISOString(),
-      journal: getForexJournal(),
+      journal: journalForExport(),
       priceHistory: rawHist ? JSON.parse(rawHist) : {},
     }, null, 1), 'application/json');
   };
   const exportCSV = () => {
     const rows = ['at,time,symbol,price,h5m,h15m,h1h,h4h,h24h,longPct,shortPct,newsHigh,newsTop'];
-    for (const s of getForexJournal()) {
+    for (const s of journalForExport()) {
       const t = new Date(s.at).toISOString();
       for (const sym of HEATMAP_SYMBOLS) {
         const se = s.sentiment?.[sym];
@@ -99,10 +97,12 @@ export const ForexJournalPanel: React.FC = () => {
     dl(`forex-masterdata-${stamp()}.csv`, rows.join('\n'), 'text/csv');
   };
   const handleClear = () => {
-    if (!confirm('Xuất file backup trước khi xóa? (OK = đã xuất xong, xóa kho)')) return;
+    const warning = getForexJournal().some((s) => s.rotated)
+      ? `Sau xoay, file xuất chỉ có tối đa ${KEEP_LOCAL_SNAPS} bản gần nhất. Xóa cả các bản local ngoài file xuất?`
+      : 'Xuất file backup trước khi xóa? (OK = đã xuất xong, xóa kho)';
+    if (!confirm(warning)) return;
     clearJournal();
     setJournal([]);
-    setFull(false);
   };
   const kb = (b: number) => (b / 1024).toFixed(1) + ' KB';
 
@@ -127,7 +127,7 @@ export const ForexJournalPanel: React.FC = () => {
           </button>
           <button
             onClick={exportJSON}
-            title="Tải toàn bộ masterdata (journal + lịch sử giá) dạng JSON"
+            title="Tải dữ liệu local (journal + lịch sử giá) dạng JSON"
             className="px-3 py-1.5 rounded-lg bg-sky-500/15 border border-sky-500/40 text-sky-300 text-[10px] font-bold hover:bg-sky-500/25 flex items-center gap-1"
           >
             <Download size={11} /> JSON
@@ -144,7 +144,7 @@ export const ForexJournalPanel: React.FC = () => {
       {full && (
         <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/40 text-[11px] text-amber-200">
           <AlertTriangle size={13} className="shrink-0" />
-          <span>Kho snapshot đã đầy ({MAX_SNAPS} bản) — đã <strong>DỪNG GHI</strong>, giữ nguyên 100% dữ liệu. Hãy xuất file backup rồi bấm xóa.</span>
+          <span>Kho đạt ngưỡng xoay ({MAX_SNAPS} bản). {sync.floorAt ? `Đã sao lưu tới ${fmtTime(sync.syncedThroughAt)}.` : 'Đang chờ xác minh sao lưu.'}</span>
           <button onClick={handleClear} className="ml-auto px-2.5 py-1 rounded bg-red-500/15 border border-red-500/40 text-red-300 text-[10px] font-bold flex items-center gap-1 shrink-0">
             <Trash2 size={11} /> Xóa kho (tay)
           </button>
@@ -153,12 +153,13 @@ export const ForexJournalPanel: React.FC = () => {
 
       <div className="text-[11px] text-slate-400">
         Heatmap % thay đổi giá đa khung, tự tính từ giá thật app thu thập (thay cho MyFxBook heat-map).
-        Snapshot 15 phút/lần: giá + heatmap + tâm lý MyFxBook + tin HIGH — lưu append-only, không tự xóa.
+        Snapshot 15 phút/lần. Khi xoay, kho giữ {KEEP_LOCAL_SNAPS} bản gần nhất của lô cũ và mọi bản chưa xác minh.
+        Sau xoay, JSON/CSV chỉ xuất tối đa {KEEP_LOCAL_SNAPS} snapshot gần nhất. Toàn bộ lịch sử đã sao lưu nằm trên GitHub, nhánh data.
         <span className="font-mono text-slate-500">
           {' '}· journal {journal.length}/{MAX_SNAPS} ({kb(journalSize())}) · điểm giá {kb(priceHistorySize())}
         </span>
         <div className="mt-1.5">
-          <StorageMeter onChanged={() => { setJournal(getForexJournal()); setFull(isJournalFull()); }} />
+          <StorageMeter onChanged={() => setJournal(getForexJournal())} />
         </div>
         <span className="font-mono text-slate-500">
           {' '}· điểm giá đã ghi: {HEATMAP_SYMBOLS.map((x) => `${x}:${counts[x] ?? 0}`).join(' ')}
