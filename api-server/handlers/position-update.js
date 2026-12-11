@@ -3,6 +3,7 @@
  * POST {id, sl?, autoClose?, note?, agent?, created_by?}
  * - Agent cần Bearer NAIVE_AGENT_KEY khi created_by=agent.
  */
+import { isDeepStrictEqual } from 'node:util';
 import { configured, cors, agentAuth, q, upd, logAction } from '../../api/_supa.js';
 
 export default async function handler(req, res) {
@@ -46,7 +47,11 @@ export default async function handler(req, res) {
     if (Object.keys(patch).length === 0) {
       return res.status(400).json({ ok: false, error: 'Không có gì để cập nhật (sl / autoClose).' });
     }
-    const updated = await upd('/positions', patch, { id: `eq.${id}` });
+    const sameSl = patch.sl === undefined || patch.sl === Number(pos.sl);
+    const sameAuto = patch.auto_close === undefined || isDeepStrictEqual(patch.auto_close, pos.auto_close);
+    if (sameSl && sameAuto) return res.status(200).json({ ok: true, position: pos });
+    const updated = await upd('/positions', patch, { id: `eq.${id}`, status: 'eq.open' });
+    if (!updated?.length) return res.status(409).json({ ok: false, error: 'Lệnh đã đóng.' });
     await logAction({ agent: agentName, action: 'update', position_id: id, params: patch, result: 'ok' });
     return res.status(200).json({ ok: true, position: (updated && updated[0]) || null });
   } catch (e) {

@@ -38,6 +38,8 @@ export const TIME_STOP_OPTIONS: { label: string; minutes: number }[] = [
 ];
 
 export interface JournalEntry {
+  signalId?: string;
+  entryTs?: number;
   id: string;
   symbol: string;
   direction: 'BUY' | 'SELL';
@@ -148,6 +150,9 @@ export interface JournalStats {
 }
 
 export interface Signal {
+  atrAtEntry?: number; // ATR-proxy theo đơn vị giá, cố định lúc xuất hiện setup.
+  rrTp1?: number;
+  fomo?: boolean;
   id: string;
   symbol: string;
   timeframe: string;
@@ -234,6 +239,7 @@ export interface AccountState {
 }
 
 export interface Position {
+  manualRiskOverride?: boolean; // Xác nhận lần hai ở 1-click.
   id: string;
   symbol: string;
   type: 'BUY' | 'SELL';

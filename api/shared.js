@@ -104,6 +104,9 @@ export default async function handler(req, res) {
 
       // Sanitize từng entry: chỉ giữ trường cho phép
       const clean = list.map((e) => ({
+        signalId: typeof e.signalId === 'string' ? e.signalId.slice(0, 160) : undefined,
+        entryTs: Number.isSafeInteger(e.entryTs) && e.entryTs > 0 ? e.entryTs : undefined,
+        tier: ['TP1', 'TP2', 'TP3', 'SINGLE'].includes(e.tier) ? e.tier : undefined,
         ts: Number(e.ts) || Date.now(),
         type: String(e.type || 'trade').slice(0, 20),
         symbol: String(e.symbol || '').slice(0, 20),
@@ -112,7 +115,7 @@ export default async function handler(req, res) {
         exit: Number(e.exit) || null,
         lot: Number(e.lot) || null,
         pnl: Number(e.pnl) || null,
-        rMultiple: Number(e.rMultiple) || null,
+        rMultiple: typeof e.rMultiple === 'number' && Number.isFinite(e.rMultiple) ? e.rMultiple : null,
         outcome: String(e.outcome || '').slice(0, 20),
         note: String(e.note || '').slice(0, 200),
         deviceId: String(deviceId).slice(0, 64),

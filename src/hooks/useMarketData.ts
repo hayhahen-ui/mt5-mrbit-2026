@@ -231,6 +231,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
           const { signal, snapshot, rawFeatures } = evaluateSignal(
             {
               asset: a,
+              previousSignal: prev.signals[a.symbol],
               price: a.price,
               change24h: a.change24h,
               dataSource: a.dataSource || 'OFFLINE',

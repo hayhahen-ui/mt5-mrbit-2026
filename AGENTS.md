@@ -24,7 +24,7 @@
 - **API positions** (`api-server/`, Render free): 8 endpoint + /healthz,
   Supabase (positions/account_state/flags/agent_actions/benchmarks/
   kaizen_findings/knowledge, migrations 001–004).
-- Dual-write: local là chính cho lệnh browser, server là mirror + là chính cho lệnh agent; đẩy đóng lệnh fire-once chưa retry (Wave C), browser không đọc lại vị thế từ server.
+- Dual-write: local là chính cho lệnh browser, server là mirror + là chính cho lệnh agent; đóng/sửa được xếp hàng localStorage theo id và gửi lại khi server sẵn sàng, browser không đọc lại vị thế từ server.
 - **API phụ** (Vercel `mt5-mrbit-2026-web`): fred, twelvedata proxy,
   ff-calendar, ai-proxy (13 provider), gold-flows, myfxbook-outlook.
 - **MQL5 EA** (`NexusPilot/`, ~2.927 dòng): 3 engine SMC/Trend/MeanRev,
@@ -48,7 +48,10 @@
 - Engine 3 yếu tố max 45 → chuẩn hóa 0–100; verdict ≥80 MẠNH / 65–79 TRUNG
   BÌNH / 50–64 YẾU / <50 BỎ. Agent chỉ mở khi score ≥ 80 + qua cổng RADAR
   (knowledge block → chặn) + không có tin HIGH.
-- SL/TP = 1.5×ATR-proxy; TP1/2/3 = 1R/2R/3R; risk mặc định 1%/lệnh.
+- SL 1,5×ATR-proxy, TP1 2,5×ATR-proxy, TP2/TP3 2R/3R. RR tối thiểu 1,6.
+  Giá chạy quá 0,5×ATR từ giá vào gốc theo hướng tín hiệu thì bật FOMO.
+  Cockpit yêu cầu xác nhận riêng để mở MANUAL khi vướng cổng. Risk mặc định 1%/lệnh.
+- C1 (RSI) tách ra chờ quyết định riêng. Giữ quyết định chấm điểm ngày 16/10.
 - **P&L: ngưỡng cắt $ so với GROSS, sổ/Balance ghi NET** (Wave 1 live
   11/12/2026, PR #12, bài học A1 Trade.2026). Tài khoản Vantage của user là
   **Standard** — preset phí mặc định Standard. Ngưỡng hiệu dụng ≥ 2× chi phí khứ hồi (`usdCutFloor`).

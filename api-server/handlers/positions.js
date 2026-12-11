@@ -75,6 +75,14 @@ export default async function handler(req, res) {
         return res.status(400).json({ ok: false, error: 'SELL: SL phải trên entry, TP dưới entry.' });
       }
 
+      const risk = Math.abs(entryPrice - sl);
+      const reward = Math.abs(tp - entryPrice);
+      const eps = 4 * Number.EPSILON * Math.max(entryPrice, sl, tp);
+      const manualMirror = createdBy === 'browser' && body.autoClose?.mode === 'MANUAL' && body.manualRiskOverride === true;
+      if (![entryPrice, sl, tp].every(Number.isFinite) || (!manualMirror && reward + eps < 1.6 * risk)) {
+        return res.status(400).json({ ok: false, error: 'RR tối thiểu 1,6 theo entryPrice/sl/tp.' });
+      }
+
       const open = await q('/positions', { status: 'eq.open', select: 'id,symbol,type,lot,entry_price,created_by', limit: 100 });
       if (open.length >= MAX_OPEN_TOTAL) {
         return res.status(409).json({ ok: false, error: `Đã đạt tối đa ${MAX_OPEN_TOTAL} lệnh mở.` });
@@ -114,7 +122,7 @@ export default async function handler(req, res) {
 
       const genId = `POS-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       // Nhận id từ client (browser) để retry idempotent; validate format, fallback tự sinh
-      const id = /^[A-Z0-9-]{8,64}$/.test(String(body.id || '')) ? String(body.id) : genId;
+      const id = /^[A-Za-z0-9-]{8,64}$/.test(String(body.id || '')) ? String(body.id) : genId;
       const row = {
         id,
         symbol, type, lot, entry_price: entryPrice, sl, tp,

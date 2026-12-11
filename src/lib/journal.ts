@@ -9,7 +9,15 @@ export function loadJournal(): JournalEntry[] {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? arr : [];
+    if (!Array.isArray(arr)) return [];
+    const seen = new Set<string>();
+    return arr.filter((entry: JournalEntry) => {
+      if (!entry.signalId) return true;
+      const key = JSON.stringify([entry.signalId, entry.tier, entry.entryTs]);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   } catch {
     return [];
   }
@@ -68,6 +76,8 @@ export function entryFromPosition(
   const now = new Date().toISOString();
   return {
     id: `J-${Date.now()}-${pos.tier}-${Math.random().toString(36).slice(2, 7)}`,
+    signalId: pos.signalId,
+    entryTs: pos.openedAt,
     symbol: pos.symbol,
     direction: pos.type,
     engine: pos.engine || 'SMC',
@@ -79,7 +89,7 @@ export function entryFromPosition(
     takeProfit: pos.tp,
     score: pos.score ?? 0,
     quality: pos.quality ?? 'Q3',
-    openTime: now,
+    openTime: Number.isFinite(pos.openedAt) ? new Date(pos.openedAt).toISOString() : now,
     closeTime: now,
     outcome,
     exitPrice: digits === undefined ? exitPrice : Number(exitPrice.toFixed(digits)),
