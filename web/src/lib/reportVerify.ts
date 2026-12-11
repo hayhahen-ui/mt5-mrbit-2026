@@ -7,11 +7,11 @@
  *
  * NGUYÊN TẮC: KHÔNG đổi bất kỳ định nghĩa nào trong journal.ts / account.ts.
  * Mọi hàm ở đây chỉ bọc lại các hàm đã fix (pipsOf, calcJournalStats,
- * entryPnlUsd, lotOutliers, realizedPnlUsdClean) để phục vụ hiển thị kiểm chứng.
+ * entryPnlNetUsd, lotOutliers, realizedPnlNetUsdClean) để phục vụ hiển thị kiểm chứng.
  */
 import { JournalEntry, JournalOutcome } from '../types';
 import { pipsOf, calcJournalStats } from './journal';
-import { entryPnlUsd, lotOutliers, realizedPnlUsdClean } from './account';
+import { entryPnlNetUsd, lotOutliers, realizedPnlNetUsdClean } from './account';
 
 /** Một dòng trong bảng drill-down "lệnh đằng sau con số" */
 export interface VerifyRow {
@@ -22,7 +22,7 @@ export interface VerifyRow {
   outcome: JournalOutcome;
   rMultiple: number;
   pips: number; // pips đã chữa (pipsOf), không phải cột pips thô
-  pnlUsd: number; // entryPnlUsd
+  pnlUsd: number; // entryPnlNetUsd (NET, đã trừ phí)
   lot: number;
   isOutlierLot: boolean; // true → đã loại khỏi tổng $ REPORT
 }
@@ -40,7 +40,7 @@ export function verifyRows(entries: JournalEntry[]): VerifyRow[] {
       outcome: e.outcome,
       rMultiple: e.rMultiple,
       pips: pipsOf(e),
-      pnlUsd: entryPnlUsd(e),
+      pnlUsd: entryPnlNetUsd(e),
       lot: e.lot,
       isOutlierLot: outIds.has(e.id),
     }));
@@ -79,12 +79,12 @@ export interface ReconItem {
 /**
  * Đối chiếu: tổng theo mã cộng lại có bằng số tổng trên thẻ không.
  * Dung sai làm tròn: R 0.05, wins khớp tuyệt đối, pips 1.0, $ 0.05.
- * Lưu ý: $ theo mã cũng loại cùng tập outlier toàn cục (realizedPnlUsdClean
+ * Lưu ý: $ theo mã cũng loại cùng tập outlier toàn cục (realizedPnlNetUsdClean
  * tính outlier trên toàn bộ entries), nên hai vế phải khớp nhau.
  */
 export function reconcile(entries: JournalEntry[]): ReconItem[] {
   const st = calcJournalStats(entries);
-  const clean = realizedPnlUsdClean(entries);
+  const clean = realizedPnlNetUsdClean(entries);
   const outIds = new Set(lotOutliers(entries).map((e) => e.id));
   const syms = [...new Set(entries.map((e) => e.symbol))];
 
@@ -99,7 +99,7 @@ export function reconcile(entries: JournalEntry[]): ReconItem[] {
     wSum += ss.wins;
     pSum = Number((pSum + ss.totalPips).toFixed(1));
     // $ theo mã: loại đúng tập outlier toàn cục để so sánh công bằng
-    const usd = es.filter((e) => !outIds.has(e.id)).reduce((a, e) => a + entryPnlUsd(e), 0);
+    const usd = es.filter((e) => !outIds.has(e.id)).reduce((a, e) => a + entryPnlNetUsd(e), 0);
     uSum = Number((uSum + usd).toFixed(2));
   }
 
@@ -168,7 +168,7 @@ export function symbolSubtotals(entries: JournalEntry[]): SymbolSubtotal[] {
     .map((s) => {
       const es = entries.filter((e) => e.symbol === s);
       const st = calcJournalStats(es);
-      const usd = es.filter((e) => !outIds.has(e.id)).reduce((a, e) => a + entryPnlUsd(e), 0);
+      const usd = es.filter((e) => !outIds.has(e.id)).reduce((a, e) => a + entryPnlNetUsd(e), 0);
       return {
         symbol: s,
         n: es.length,

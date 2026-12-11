@@ -63,6 +63,19 @@ export const upd = (path, body, params) => rest(path, { method: 'PATCH', body, p
 // ── Công thức (mirror src/lib/account.ts, src/lib/positions.ts) ──
 const LEVERAGE = 100;
 const FOREX = ['EURUSD','GBPUSD','USDJPY','AUDUSD','NZDUSD','USDCAD','USDCHF','EURJPY','GBPJPY','EURGBP'];
+// Mô hình phí Wave 1 (11/12/2026): server không có localStorage preset nên
+// dùng hằng số Standard STP — khớp FEE_MODELS.standard trong account.ts.
+// XAUUSD spread ≈ $0.41/oz (số đo công khai Vantage 10/11–09/12/2026),
+// forex spread 1.2 pip, commission 0. Swap chưa tính phía server (thiếu
+// mốc mở/đóng trong payload) — client là nơi ghi sổ NET đầy đủ.
+const FEE = { xauSpreadUsdPerOz: 0.41, forexSpreadPips: 1.2, commissionPerLotRt: 0 };
+export function feeRoundTripUsd(symbol, lot) {
+  let spread = 0;
+  if (symbol === 'XAUUSD') spread = FEE.xauSpreadUsdPerOz * 100 * lot;
+  else if (FOREX.includes(symbol)) spread = FEE.forexSpreadPips * lot * usdPerPipPerLot(symbol);
+  const commission = FOREX.includes(symbol) || symbol === 'XAUUSD' ? FEE.commissionPerLotRt * lot : 0;
+  return Number((spread + commission).toFixed(2));
+}
 export function pipSizeOf(symbol) {
   if (symbol.includes('JPY')) return 0.01;
   if (FOREX.includes(symbol)) return 0.0001;
@@ -73,11 +86,13 @@ export function usdPerPipPerLot(symbol, price) {
   if (FOREX.includes(symbol)) return 10;
   return 0.1;
 }
+/** P&L NET (gross − phí khứ hồi) — mirror entryPnlNetUsd phía client. */
 export function pnlUsd({ symbol, direction, lot, entryPrice, exitPrice }) {
   const diff = direction === 'BUY' ? exitPrice - entryPrice : entryPrice - exitPrice;
-  if (symbol === 'XAUUSD') return Number((diff * 100 * lot).toFixed(2));
-  const pips = diff / pipSizeOf(symbol);
-  return Number((pips * lot * usdPerPipPerLot(symbol, exitPrice)).toFixed(2));
+  const gross = symbol === 'XAUUSD'
+    ? diff * 100 * lot
+    : (diff / pipSizeOf(symbol)) * lot * usdPerPipPerLot(symbol, exitPrice);
+  return Number((gross - feeRoundTripUsd(symbol, lot)).toFixed(2));
 }
 export function marginOf({ symbol, lot, entryPrice }) {
   if (symbol === 'XAUUSD') return (lot * 100 * entryPrice) / LEVERAGE;

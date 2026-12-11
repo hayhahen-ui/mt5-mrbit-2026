@@ -9,7 +9,7 @@ import {
 } from '../../types';
 import { OUTCOME_META } from '../../lib/journal';
 import { fmtLocalTime } from '../../lib/time';
-import { entryPnlUsd, fmtUsd } from '../../lib/account';
+import { entryPnlNetUsd, fmtUsd } from '../../lib/account';
 import { useSharedJournal } from '../../lib/useSharedJournal';
 import { positionMargin } from '../../lib/positions';
 
@@ -437,7 +437,7 @@ export const JournalTab: React.FC<JournalTabProps> = ({
                     <td className={`text-right font-bold ${j.rMultiple >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                       {j.rMultiple >= 0 ? '+' : ''}{j.rMultiple}R
                     </td>
-                    {(() => { const usd = entryPnlUsd(j); return (
+                    {(() => { const usd = entryPnlNetUsd(j); return (
                     <td className={`text-right font-bold ${usd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                       {usd >= 0 ? '+' : '-'}{fmtUsd(Math.abs(usd))}
                     </td>); })()}
