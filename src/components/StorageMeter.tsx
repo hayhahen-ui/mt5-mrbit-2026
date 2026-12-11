@@ -1,4 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { NeuralArchiveSettings } from './NeuralArchiveSettings';
+import { activity } from '../lib/archive/controller';
+import { folderReady } from '../lib/archive/auth';
 import { HardDrive, AlertTriangle, CloudUpload, Trash2, Database, ChevronDown } from 'lucide-react';
 import {
   localStorageUsage, ghRemoteSizeCache, getGhPat, ghSyncNow, ghRefreshRemoteSize, ghSyncStatus, ghSyncStateError,
@@ -37,7 +40,15 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
   useEffect(() => {
     refresh();
     const id = setInterval(refresh, 60000);
-    return () => clearInterval(id);
+    window.addEventListener('neural-archive', refresh);
+    window.addEventListener('storage', refreshArchive);
+    function refreshArchive(e: StorageEvent) {
+      if (e.key === 'nexuspilot-neural-archive-v1') refresh();
+    }
+    return () => {
+      clearInterval(id); window.removeEventListener('neural-archive', refresh);
+      window.removeEventListener('storage', refreshArchive);
+    };
   }, []);
 
   const keyBreakdown = (): { k: string; bytes: number }[] => {
@@ -57,8 +68,9 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
   const sync = ghSyncStatus();
   const checkpointError = ghSyncStateError();
   const neural = neuralCapacity();
+  const warn = !folderReady() || !!activity.error;
   const neuralColor = neural.full ? 'text-red-300'
-    : neural.count !== null && neural.count >= NEURAL_WARN_RECORDS ? 'text-amber-300' : 'text-slate-400';
+    : warn && neural.count !== null && neural.count >= NEURAL_WARN_RECORDS ? 'text-amber-300' : 'text-slate-400';
   const fmtTime = (at: number | string) => at ? new Date(at).toLocaleString('vi-VN') : 'chưa có';
   const pct = usage.pct;
   const color = pct > 85 ? 'bg-red-500' : pct > 60 ? 'bg-amber-400' : 'bg-emerald-500';
@@ -121,10 +133,11 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
         {checkpointError && <div role="alert" className="text-red-300">{checkpointError}</div>}
         <div className={neuralColor}>Neural IndexedDB {neural.count?.toLocaleString('vi-VN') ?? 'chưa xác định'}
           {' / '}{NEURAL_MAX_RECORDS.toLocaleString('vi-VN')} bản
-          {neural.full ? ' · Đã dừng ghi' : neural.count !== null && neural.count >= NEURAL_WARN_RECORDS && ' · Gần chạm trần'}
+          {neural.full ? ' · Đã dừng ghi' : warn && neural.count !== null && neural.count >= NEURAL_WARN_RECORDS && ' · Gần chạm trần'}
         </div>
       </div>
 
+      <NeuralArchiveSettings />
       {showKeys && (
         <div className="rounded-lg bg-slate-900/60 border border-slate-800 p-2.5 space-y-1 text-[10px] font-mono">
           <div className="text-slate-400 font-bold mb-1">localStorage — cache nóng + cấu hình:</div>
@@ -135,7 +148,7 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
             </div>
           ))}
           <div className="text-slate-400 font-bold pt-1 flex items-center gap-1">
-            <Database size={10} /> IndexedDB — kho lạnh (toàn bộ lịch sử):
+            <Database size={10} /> IndexedDB — kho lạnh trên máy:
           </div>
           {idb.map((r) => (
             <div key={r.k} className="flex justify-between text-slate-500">
@@ -160,7 +173,7 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
       {!showKeys && idb.length > 0 && (
         <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-500">
           <Database size={10} />
-          IndexedDB: {idb.map((r) => `${r.k} ${r.cold} bản lạnh (${fmtB(r.bytes)}, ước tính)`).join(' · ')}
+          IndexedDB: {idb.map((r) => `${r.k} ${r.hot} nóng + ${r.cold} bản lạnh (${fmtB(r.bytes)}, ước tính)`).join(' · ')}
           {remote && <span>· GitHub: {remote.files} file, {kb(remote.bytes)}</span>}
         </div>
       )}

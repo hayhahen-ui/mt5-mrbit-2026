@@ -1,10 +1,11 @@
 import { NeuralRecord } from './contracts';
-import { idbCount, idbGetAll, idbClear, idbSizeEstimate } from '../idb';
+import { db, neuralClearGeneration, idbCount, idbGetAll, idbClear, idbSizeEstimate } from '../idb';
+import { readSummary } from '../archive/model';
 
 /**
  * neural/repository.ts — 2 tầng lưu trữ (như Kaizen):
  * - NÓNG (localStorage, đồng bộ): 200 bản gần nhất.
- * - LẠNH (IndexedDB): toàn bộ lịch sử, append-only, không tự xóa.
+ * - LẠNH (IndexedDB): lịch sử chưa xoay. Phần đã xoay được đọc từ archive Drive.
  * - Dedup theo dedupKey: sự kiện gửi lại không tạo bản ghi trùng.
  * - Snapshot bất biến: deep-copy khi ghi.
  */
@@ -17,7 +18,7 @@ export const NEURAL_MAX_RECORDS = 200_000;
 export const NEURAL_WARN_RECORDS = 160_000;
 let coldCount: number | null = null;
 let pendingWrites = 0;
-let clearGeneration = 0;
+
 let counting: Promise<void> | undefined;
 
 function refreshCount(): Promise<void> {
@@ -29,6 +30,12 @@ function refreshCount(): Promise<void> {
   return counting;
 }
 
+export async function invalidateColdCount(): Promise<void> {
+  coldCount = null;
+  await counting;
+  await refreshCount();
+}
+
 export function neuralCapacity() {
   return { count: coldCount, full: coldCount !== null && coldCount >= NEURAL_MAX_RECORDS };
 }
@@ -37,34 +44,16 @@ type StoredRecord = NeuralRecord & { id: string };
 const toStored = (rec: NeuralRecord): StoredRecord =>
   ({ ...JSON.parse(JSON.stringify(rec)), id: rec.snapshot.setupId } as StoredRecord);
 
-// idbCount dùng bộ mở DB chung để khởi tạo schema. Cần dùng cùng một
-// transaction cho count + put để hai tab không cùng lấy chỗ trống cuối.
-let writer: Promise<IDBDatabase> | undefined;
-function writerDb(): Promise<IDBDatabase> {
-  if (!writer) {
-    writer = new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open('nexuspilot-v1');
-      req.onsuccess = () => {
-        const db = req.result;
-        db.onversionchange = () => { db.close(); writer = undefined; };
-        resolve(db);
-      };
-      req.onerror = () => reject(req.error);
-    }).catch((e) => { writer = undefined; throw e; });
-  }
-  return writer;
-}
-
 async function writeCold(record: StoredRecord): Promise<boolean> {
-  const generation = clearGeneration;
+  const generation = neuralClearGeneration();
   pendingWrites++;
   try {
     if (coldCount === null) await refreshCount();
     if (coldCount === null) return false;
-    const db = await writerDb();
-    if (generation !== clearGeneration) return false;
+    const connection = await db();
+    if (generation !== neuralClearGeneration()) return false;
     return await new Promise<boolean>((resolve, reject) => {
-      const tx = db.transaction('neural', 'readwrite');
+      const tx = connection.transaction('neural', 'readwrite');
       const store = tx.objectStore('neural');
       const count = store.count();
       let added = 0;
@@ -106,15 +95,24 @@ function saveHot(records: NeuralRecord[]): boolean {
   }
 }
 
-/** Đọc TOÀN BỘ (IDB + nóng, khử trùng theo setupId). */
-export async function loadNeuralRecordsAll(): Promise<NeuralRecord[]> {
+/** Caller chọn rõ phạm vi nếu từng xoay kho. Truyền archivedRows(...) để ghép một đợt Drive. */
+export async function loadNeuralRecordsAll(archive?: AsyncIterable<NeuralRecord> | 'local'): Promise<NeuralRecord[]> {
+  if (archive === undefined && readSummary().length)
+    throw new Error('Lịch sử có đợt trên Drive. Chọn đợt archive hoặc phạm vi local.');
   const hot = loadNeuralRecords();
   let cold: NeuralRecord[] = [];
   try {
     cold = await idbGetAll<NeuralRecord>('neural');
   } catch { /* IDB chưa sẵn sàng */ }
   const seen = new Set(hot.map((r) => r.snapshot.setupId));
-  return [...cold.filter((r) => r && !seen.has(r.snapshot.setupId)), ...hot];
+  const local = [...cold.filter(r => r && !seen.has(r.snapshot.setupId)), ...hot];
+  if (archive && archive !== 'local') {
+    for (const r of local) seen.add(r.snapshot.setupId);
+    for await (const r of archive) {
+      if (!seen.has(r.snapshot.setupId)) { seen.add(r.snapshot.setupId); local.push(r); }
+    }
+  }
+  return local;
 }
 
 /** Di trú 1 lần: chuyển bản ghi cũ xuống IndexedDB. */
@@ -145,11 +143,10 @@ export async function migrateNeuralToIdb(): Promise<number> {
 }
 
 export function clearNeuralRecords(): void {
-  clearGeneration++;
   try {
     localStorage.removeItem(KEY);
   } catch { /* noop */ }
-  idbClear('neural').then(refreshCount).catch(() => { /* noop */ });
+  idbClear('neural').then(invalidateColdCount).catch(() => { /* noop */ });
 }
 
 /**

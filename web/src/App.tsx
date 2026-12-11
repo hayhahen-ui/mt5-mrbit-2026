@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { monitorArchives } from './lib/archive/controller';
+import { upgradeBlocked } from './lib/idb';
 import { checkApiOrigin, PROD_URL } from './lib/apiHealth';
 import { TabType, Asset, Signal, Position, AccountState, MarketContextState, JournalEntry, JournalOutcome, AutoCloseConfig } from './types';
 import {
@@ -57,6 +59,13 @@ function loadDefaultAuto(): AutoCloseConfig {
 }
 
 export const App: React.FC = () => {
+  const [dbBlocked, setDbBlocked] = useState(upgradeBlocked);
+  useEffect(monitorArchives, []);
+  useEffect(() => {
+    const update = () => setDbBlocked(upgradeBlocked);
+    update(); window.addEventListener('idb-upgrade', update);
+    return () => window.removeEventListener('idb-upgrade', update);
+  }, []);
   const [activeTab, setActiveTab] = useState<TabType>('FLIGHT');
   const [account, setAccount] = useState<AccountState>(INITIAL_ACCOUNT);
   /** Vốn ảo do người dùng chọn — Balance/Equity tính thật từ sổ + lệnh đang mở */
@@ -527,6 +536,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#0b0f19] text-slate-100 flex flex-col font-sans">
+      {dbBlocked && <div role="alert" className="bg-amber-950 p-2 text-amber-200">Đóng tab cũ để nâng cấp kho Neural.</div>}
       {apiOriginWarn && (
         <div className="mx-3 mt-3 rounded-lg border border-red-500/60 bg-red-950/60 px-4 py-3 text-sm text-red-200">
           <span className="font-bold">⚠️ SAI URL — API KHÔNG TỒN TẠI:</span> {apiOriginWarn}{' '}

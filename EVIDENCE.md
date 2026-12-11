@@ -10,6 +10,7 @@ Thời điểm theo giờ Việt Nam (UTC+7). Các số Pass của Wave 1 đến
 | C · cổng RR | 11/12/2026 15:48 | `d755669` | #20 code, #21 merge data (`e2520a0`) | T × 11 file | 137/137 | `BzzR5rrC` | `FdrAckyW` | Render + curl bundle, đối chiếu `RR và FOMO` | Muse + ML AI | — |
 | D · mark_R | 11/12/2026 16:03 | `264da71` | #23 gộp code GPT và kiểm chứng Muse, không có PR code riêng | T × 12 file | 153/153 | `BF7M1pR_` | `DLBt1KF8` | Render + curl bundle, đối chiếu `nexuspilot-verify-v1` | Muse + ML AI | — |
 | E · ledger, preset phí, dọn mock | | | | T | | | | Render + curl bundle, đối chiếu `fee-preset-changed` | | chờ kiểm chứng sau merge |
+| F · archive Neural lên Drive | | | | T | | | | Render + bundle và kiểm chứng Drive sau triển khai | | chờ kiểm chứng sau merge |
 
 **T** là lệnh `node --loader ./ts-resolve-loader.mjs "$f"`, chạy ở gốc repo cho từng file test của commit. Để tái lập toàn bộ bộ test của một wave:
 

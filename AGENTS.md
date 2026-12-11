@@ -43,6 +43,12 @@
   Local (localStorage/IndexedDB) là cache xoay vòng — chỉ xóa phần đã xác minh
   có trên GitHub. PAT fine-grained (Contents RW, chỉ repo này) nằm localStorage
   `nexuspilot-gh-pat-v1`; auto-sync chạy khi tab mở.
+- Neural giữ 200 bản nóng, trần IDB 200.000. Khi kết nối Drive và có từ 150.000 bản lạnh,
+  đóng gói 50.000 bản cũ nhất. HELP/CTX cho đóng gói tay và tải lên. Chỉ xóa theo ID
+  sau khi xác minh size + MD5, ghi manifest và checkpoint. Token GIS chỉ ở RAM.
+  Folder Drive là sổ cái, manifest theo thiết bị. HELP khôi phục từng đợt, dedup ID.
+  Phân tích/train dùng loader nhận biết archive `loadNeuralRecordsAll` với phạm vi local
+  hoặc stream `archivedRows` của đợt đã chọn. Không gọi trực tiếp `idbGetAll('neural')`.
 - Loss-safe tuyệt đối: kho đầy → dừng ghi + báo user, KHÔNG tự xóa dữ liệu
   chưa xác minh backup. `MAX_SNAPS=672` là trần journal local.
 
