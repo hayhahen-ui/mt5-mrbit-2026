@@ -11,6 +11,9 @@ const KEY = 'nexuspilot-account-v1';
 export const CAPITAL_PRESETS = [1000, 10000, 50000, 100000];
 export const DEFAULT_CAPITAL = 100000;
 
+export const XAG_OZ_PER_LOT = 5000;
+const XAG_SPREAD_USD_PER_OZ = 0.021;
+
 const FOREX = new Set(['EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'NZDUSD', 'USDCAD', 'USDCHF', 'EURJPY', 'GBPJPY', 'EURGBP']);
 
 export function isForexSymbol(symbol: string): boolean {
@@ -21,23 +24,20 @@ export function isForexSymbol(symbol: string): boolean {
 export function usdPerPipPerLot(symbol: string, price?: number): number {
   if (symbol.includes('JPY')) return price && price > 0 ? 1000 / price : 6.3; // ~1000/158
   if (isForexSymbol(symbol)) return 10;
+  if (symbol === 'XAGUSD') return 50; // 0.01 USD/oz × 5.000 oz
   if (symbol === 'XAUUSD') return 10; // vàng: 1 pip (0.1 $/oz) × 100 oz = $10/lot
   return 0.1; // crypto/US30: 1 pip (0.1 giá) = $0.10/lot
 }
 
 /** XAUUSD đặc biệt: 1 lot = 100 oz → $/pip = $10 (pip 0.1 = $1/oz × 100) */
 export function pipSizeOf(symbol: string): number {
-  if (symbol.includes('JPY')) return 0.01;
+  if (symbol === 'XAGUSD' || symbol.includes('JPY')) return 0.01;
   return isForexSymbol(symbol) ? 0.0001 : 0.1;
 }
 
 /** P&L $ của một bản ghi sổ — tính lại từ giá để khớp công thức floating */
 export function entryPnlUsd(e: JournalEntry): number {
-  const diff = e.direction === 'BUY' ? e.exitPrice - e.entryPrice : e.entryPrice - e.exitPrice;
-  const pips = diff / pipSizeOf(e.symbol);
-  // XAUUSD: P&L = diff($/oz) × 100 oz × lot
-  if (e.symbol === 'XAUUSD') return Number((diff * 100 * e.lot).toFixed(2));
-  return Number((pips * e.lot * usdPerPipPerLot(e.symbol, e.exitPrice)).toFixed(2));
+  return livePnlUsd(e.symbol, e.direction, e.entryPrice, e.exitPrice, e.lot);
 }
 
 /**
@@ -50,6 +50,7 @@ export function livePnlUsd(
 ): number {
   const diff = type === 'BUY' ? livePrice - entryPrice : entryPrice - livePrice;
   if (symbol === 'XAUUSD') return Number((diff * 100 * lot).toFixed(2));
+  if (symbol === 'XAGUSD') return Number((diff * XAG_OZ_PER_LOT * lot).toFixed(2));
   const pips = diff / pipSizeOf(symbol);
   return Number((pips * lot * usdPerPipPerLot(symbol, livePrice)).toFixed(2));
 }
@@ -73,6 +74,8 @@ export type FeePreset = 'standard' | 'raw';
 export interface FeeModel {
   /** Spread XAUUSD, USD/oz (1 lot = 100 oz) */
   xauSpreadUsdPerOz: number;
+  /** Spread bạc ước lượng, USD/oz. Commission và swap XAG tạm tính bằng 0. */
+  xagSpreadUsdPerOz: number;
   /** Spread forex, pip */
   forexSpreadPips: number;
   /** Commission khứ hồi, USD/lot */
@@ -86,6 +89,7 @@ export interface FeeModel {
 export const FEE_MODELS: Record<FeePreset, FeeModel> = {
   standard: {
     xauSpreadUsdPerOz: 0.41,
+    xagSpreadUsdPerOz: XAG_SPREAD_USD_PER_OZ,
     forexSpreadPips: 1.2,
     commissionPerLotRt: 0,
     xauSwapLongPerLotNight: -12,
@@ -93,6 +97,7 @@ export const FEE_MODELS: Record<FeePreset, FeeModel> = {
   },
   raw: {
     xauSpreadUsdPerOz: 0.16,
+    xagSpreadUsdPerOz: XAG_SPREAD_USD_PER_OZ,
     forexSpreadPips: 0.1,
     commissionPerLotRt: 6,
     xauSwapLongPerLotNight: -12,
@@ -120,13 +125,13 @@ export function saveFeePreset(p: FeePreset): void {
 
 /**
  * Chi phí khứ hồi (spread + commission) của một lệnh, USD.
- * Crypto/US30: 0 — US30 đang là giá SIM, crypto là paper; khi có nguồn
- * thật thì bổ sung hằng số tại đây.
+ * Lịch sử crypto/US30 giữ phí khứ hồi bằng 0.
  */
 export function feeRoundTripUsd(symbol: string, lot: number, preset: FeePreset = loadFeePreset()): number {
   const m = FEE_MODELS[preset];
   let spread = 0;
   if (symbol === 'XAUUSD') spread = m.xauSpreadUsdPerOz * 100 * lot;
+  else if (symbol === 'XAGUSD') spread = m.xagSpreadUsdPerOz * XAG_OZ_PER_LOT * lot;
   else if (isForexSymbol(symbol)) spread = m.forexSpreadPips * lot * usdPerPipPerLot(symbol);
   const commission = isForexSymbol(symbol) || symbol === 'XAUUSD' ? m.commissionPerLotRt * lot : 0;
   return Number((spread + commission).toFixed(2));

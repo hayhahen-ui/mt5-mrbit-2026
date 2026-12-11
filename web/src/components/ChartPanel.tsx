@@ -23,9 +23,7 @@ const TV_SYMBOLS: Record<string, string> = {
   EURJPY: 'FX:EURJPY',
   GBPJPY: 'FX:GBPJPY',
   EURGBP: 'FX:EURGBP',
-  BTCUSD: 'BITSTAMP:BTCUSD',
-  ETHUSD: 'BITSTAMP:ETHUSD',
-  US30: 'DJ:DJI',
+  XAGUSD: 'OANDA:XAGUSD',
 };
 
 /**

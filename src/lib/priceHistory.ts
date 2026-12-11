@@ -4,6 +4,8 @@
  * - recordPrices: ghi nhận mỗi khi có quote thật (giới hạn 60s/mã).
  * - mtfChange/heatmap: % thay đổi giá so với 5m/15m/1h/4h/24h trước.
  */
+import { INITIAL_ASSETS } from '../data/mockData';
+
 const KEY = 'nexuspilot-pricehist-v1';
 const MIN_GAP_MS = 60_000;          // tối đa 1 điểm/phút/mã
 const KEEP_MS = 30 * 3600_000;      // giữ 30 giờ
@@ -12,7 +14,7 @@ const MAX_POINTS = 1500;            // trần an toàn/mã
 interface Pt { t: number; p: number }
 type Hist = Record<string, Pt[]>;
 
-export const HEATMAP_SYMBOLS = ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD', 'EURJPY', 'GBPJPY'];
+export const HEATMAP_SYMBOLS = INITIAL_ASSETS.map((asset) => asset.symbol);
 export const HEATMAP_TFS = [5, 15, 60, 240, 1440]; // phút
 export const HEATMAP_TF_LABELS: Record<number, string> = { 5: '5m', 15: '15m', 60: '1h', 240: '4h', 1440: '24h' };
 
@@ -131,8 +133,9 @@ export function heatmap(symbols: string[] = HEATMAP_SYMBOLS): Record<string, Rec
 export function latestPrices(): Record<string, number> {
   const h = read();
   const out: Record<string, number> = {};
-  for (const [sym, arr] of Object.entries(h)) {
-    if (arr.length) out[sym] = arr[arr.length - 1].p;
+  for (const sym of HEATMAP_SYMBOLS) {
+    const arr = h[sym];
+    if (arr?.length) out[sym] = arr[arr.length - 1].p;
   }
   return out;
 }

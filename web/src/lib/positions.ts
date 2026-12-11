@@ -3,6 +3,8 @@
  * F5 lại trang không mất lệnh: giá/pnl tính lại ở tick tiếp theo,
  * cấu hình auto-close (TP/SL/time-stop) được giữ nguyên nên bot vẫn làm việc.
  */
+import { isTradableSymbol } from '../data/mockData';
+import { livePnlNetUsd, pipSizeOf, XAG_OZ_PER_LOT } from './account';
 import { Position, AutoCloseConfig } from '../types';
 
 export const POSITIONS_KEY = 'nexuspilot-positions-v1';
@@ -25,16 +27,20 @@ export function loadPositions(): Position[] {
     if (!Array.isArray(arr)) return [];
     return arr
       .filter((p) => p && typeof p.id === 'string' && typeof p.symbol === 'string' && p.entryPrice > 0 && p.lot > 0)
-      .map((p) => ({
-        ...p,
-        currentPrice: p.entryPrice, // tính lại ở tick giá tiếp theo
-        pnl: 0,
-        pips: 0,
-        openedAt: typeof p.openedAt === 'number' ? p.openedAt : Date.now(),
-        autoClose: p.autoClose && typeof p.autoClose === 'object'
-          ? { ...DEFAULT_AUTO_CLOSE, ...p.autoClose }
-          : { ...DEFAULT_AUTO_CLOSE },
-      })) as Position[];
+      .map((p) => {
+        const tradable = isTradableSymbol(p.symbol);
+        const currentPrice = !tradable && Number.isFinite(p.currentPrice) && p.currentPrice > 0
+          ? p.currentPrice : p.entryPrice;
+        const diff = p.type === 'BUY' ? currentPrice - p.entryPrice : p.entryPrice - currentPrice;
+        const autoClose = { ...DEFAULT_AUTO_CLOSE, ...p.autoClose };
+        if (!tradable) autoClose.mode = 'MANUAL';
+        return {
+          ...p, currentPrice, autoClose,
+          pnl: tradable ? 0 : livePnlNetUsd(p.symbol, p.type, p.entryPrice, currentPrice, p.lot),
+          pips: tradable ? 0 : Number((diff / pipSizeOf(p.symbol)).toFixed(1)),
+          openedAt: typeof p.openedAt === 'number' ? p.openedAt : Date.now(),
+        };
+      });
   } catch {
     return [];
   }
@@ -69,6 +75,7 @@ export const LEVERAGE = 100;
  */
 export function positionMargin(p: Pick<Position, 'symbol' | 'lot' | 'entryPrice'>): number {
   const { symbol, lot, entryPrice } = p;
+  if (symbol === 'XAGUSD') return (lot * XAG_OZ_PER_LOT * entryPrice) / LEVERAGE;
   if (symbol === 'XAUUSD') return (lot * 100 * entryPrice) / LEVERAGE; // 1 lot = 100 oz
   if (symbol === 'BTCUSD' || symbol === 'ETHUSD') return (lot * entryPrice) / LEVERAGE; // 1 lot = 1 coin
   if (symbol === 'US30') return (lot * entryPrice) / LEVERAGE; // indices: 1 lot ≈ $1/point

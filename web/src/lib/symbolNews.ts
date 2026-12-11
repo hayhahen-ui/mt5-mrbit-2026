@@ -9,14 +9,12 @@ import { NewsEvent } from '../types';
 export function currenciesForSymbol(symbol: string): string[] {
   const s = symbol.replace('#', '').toUpperCase();
   switch (s) {
-    case 'XAUUSD': return ['USD'];
+    case 'XAUUSD':
+    case 'XAGUSD': return ['USD'];
     case 'EURUSD': return ['EUR', 'USD'];
     case 'GBPUSD': return ['GBP', 'USD'];
     case 'USDJPY': return ['USD', 'JPY'];
     case 'AUDUSD': return ['AUD', 'USD'];
-    case 'BTCUSD':
-    case 'ETHUSD': return ['USD'];
-    case 'US30': return ['USD'];
     default:
       // Cặp forex lạ: tách 2 đồng tiền từ tên mã (VD: EURGBP → EUR, GBP)
       if (/^[A-Z]{6}$/.test(s)) return [s.slice(0, 3), s.slice(3, 6)];
@@ -31,8 +29,6 @@ export const FF_MARKET_SLUGS: Record<string, string> = {
   GBPUSD: 'gbpusd',
   USDJPY: 'usdjpy',
   AUDUSD: 'audusd',
-  BTCUSD: 'btcusd',
-  ETHUSD: 'ethusd',
   NZDUSD: 'nzdusd',
   USDCAD: 'usdcad',
   USDCHF: 'usdchf',

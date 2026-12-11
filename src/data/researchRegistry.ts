@@ -58,8 +58,8 @@ export const RESEARCH_SOURCES: ResearchSource[] = [
   { id: 'S31', name: 'Investing.com (VN)', url: 'https://vn.investing.com/economic-calendar/', tier: 'D', provides: 'Lịch kinh tế tiếng Việt', access: 'public_web', frequency: 'Liên tục' },
   { id: 'S32', name: 'TradingView — Forex', url: 'https://www.tradingview.com/markets/currencies/', tier: 'D', provides: 'Biểu đồ, heatmap, ý tưởng cộng đồng', access: 'public_web', frequency: 'Realtime', note: 'Bài đăng cộng đồng ≠ xác nhận của nền tảng.' },
   // ---- Tầng E: feed giá (đã có trong app) ----
-  { id: 'S40', name: 'Gold-API (XAUUSD)', url: 'https://api.gold-api.com/price/XAU', tier: 'E', provides: 'Giá vàng realtime 60s', access: 'public_web', frequency: '60 giây', note: 'Đã đấu nối trong app.' },
-  { id: 'S41', name: 'Kraken (BTC/ETH)', url: 'https://api.kraken.com/0/public/Ticker', tier: 'E', provides: 'Giá crypto realtime + OHLC', access: 'public_web', frequency: '60 giây', note: 'Đã đấu nối trong app.' },
+  { id: 'S40', name: 'Gold-API (XAUUSD)', url: 'https://api.gold-api.com/price/XAU', tier: 'E', provides: 'Giá vàng realtime', access: 'public_web', frequency: '20 giây', note: 'Đã đấu nối trong app.' },
+  { id: 'S41', name: 'Gold-API (XAGUSD)', url: 'https://api.gold-api.com/price/XAG', tier: 'E', provides: 'Giá bạc realtime', access: 'public_web', frequency: '20 giây', note: 'Đã đấu nối trong app.' },
   { id: 'S42', name: 'TwelveData (FX 5m)', url: 'https://twelvedata.com/', tier: 'E', provides: 'Nến 5m 10 mã FX/metals', access: 'api_key_free', frequency: '30 phút', note: 'Đã đấu nối trong app (cần key free).' },
 ];
 

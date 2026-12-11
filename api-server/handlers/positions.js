@@ -12,7 +12,7 @@
  * - cờ halt_agent_trading_until (risk-manager đặt) còn hiệu lực → từ chối
  * Lệnh browser: validate cơ bản + max 5 lệnh mở tổng.
  */
-import { configured, cors, agentAuth, q, ins, marginOf, logAction } from '../../api/_supa.js';
+import { configured, cors, agentAuth, q, ins, marginOf, logAction, TRADABLE_SYMBOLS } from '../../api/_supa.js';
 
 const MAX_OPEN_TOTAL = 5;
 const MAX_OPEN_AGENT = 3;
@@ -59,6 +59,9 @@ export default async function handler(req, res) {
       const sl = Number(body.sl);
       const tp = Number(body.tp);
       if (!symbol) return res.status(400).json({ ok: false, error: 'Thiếu symbol.' });
+      if (!TRADABLE_SYMBOLS.has(symbol)) {
+        return res.status(400).json({ ok: false, error: `Mã ${symbol} ngoài danh sách giao dịch: ${[...TRADABLE_SYMBOLS].join(', ')}.` });
+      }
       if (type !== 'BUY' && type !== 'SELL') return res.status(400).json({ ok: false, error: 'type phải là BUY/SELL (không chấp nhận FLAT).' });
       if (!(lot >= 0.01)) return res.status(400).json({ ok: false, error: 'lot tối thiểu 0.01.' });
       if (!(entryPrice > 0) || !(sl > 0) || !(tp > 0)) {

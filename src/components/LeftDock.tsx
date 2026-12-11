@@ -36,7 +36,7 @@ export const LeftDock: React.FC<LeftDockProps> = ({
 
   // Calculate suggested lot
   const riskAmount = account.equity * (account.riskPct / 100);
-  const pointValue = selectedAsset.category === 'Crypto' ? 1.0 : (selectedAsset.category === 'Metals' ? 1.0 : 10.0);
+  const pointValue = selectedAsset.symbol === 'XAGUSD' ? 50 : selectedAsset.category === 'Metals' ? 1.0 : 10.0;
   const calculatedLot = Math.max(0.01, Number(((riskAmount / (slPoints * pointValue))).toFixed(2)));
 
   const timerMin = Math.floor(marketContext.candleRemainingSec / 60);

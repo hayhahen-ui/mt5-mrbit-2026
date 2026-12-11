@@ -57,13 +57,12 @@ export function entryFromPosition(
   pos: Position,
   outcome: JournalOutcome,
   exitPrice: number,
-  digits: number,
+  digits: number | undefined,
   closeMethod: 'tay' | 'auto' = 'tay',
   closeNote?: string
 ): JournalEntry {
   const rMultiple = outcome === 'BE' ? 0 : calcRMultiple(pos.type, pos.entryPrice, pos.sl, exitPrice);
-  // Dùng pipSizeOf dùng chung (account.ts): JPY 0.01, forex 0.0001, vàng/crypto/chỉ số 0.1.
-  // Trước đây hardcode 0.0001 cho mọi mã không phải JPY → cột pips của XAU/BTC/ETH/US30 sai hàng nghìn lần.
+  // Cùng đơn vị pip với P&L: bạc/JPY 0.01, vàng 0.1, forex khác 0.0001.
   const pipSize = pipSizeOf(pos.symbol);
   const pips = Number((((pos.type === 'BUY' ? exitPrice - pos.entryPrice : pos.entryPrice - exitPrice)) / pipSize).toFixed(1));
   const now = new Date().toISOString();
@@ -83,7 +82,7 @@ export function entryFromPosition(
     openTime: now,
     closeTime: now,
     outcome,
-    exitPrice: Number(exitPrice.toFixed(digits)),
+    exitPrice: digits === undefined ? exitPrice : Number(exitPrice.toFixed(digits)),
     rMultiple,
     pips,
     marketSnapshot: pos.marketSnapshot,

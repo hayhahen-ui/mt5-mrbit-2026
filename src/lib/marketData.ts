@@ -2,10 +2,7 @@ import { Quote } from '../types';
 
 /**
  * Tầng dữ liệu thị trường THẬT — toàn bộ nguồn free, không cần API key.
- * - XAUUSD: Gold-API (realtime, CORS *)
- * - Forex: Open ER-API (tỷ giá thật, cập nhật hằng ngày)
- * - BTCUSD/ETHUSD: Kraken public ticker + OHLC (CORS ok)
- * - US30: không có nguồn keyless → SIM (ghi rõ badge)
+ * - Vàng và bạc: Gold-API realtime. Forex: tỷ giá ngày từ Open ER-API.
  * Mọi fetch đều có timeout + fallback, không bao giờ làm sập app.
  */
 
@@ -61,33 +58,37 @@ export function getSourcesHealth(): SourceHealth[] {
 }
 
 export const SOURCE_DEFS = [
-  { id: 'gold', name: 'Gold-API', endpoint: 'https://api.gold-api.com/price/XAU', serves: 'XAUUSD realtime', interval: '60 giây' },
-  { id: 'kraken', name: 'Kraken', endpoint: 'https://api.kraken.com/0/public/Ticker?pair=XBTUSD,ETHUSD', serves: 'BTCUSD, ETHUSD realtime + lịch sử OHLC', interval: '60 giây' },
-  { id: 'erapi', name: 'ER-API', endpoint: 'https://open.er-api.com/v6/latest/USD', serves: 'EURUSD, GBPUSD, USDJPY, AUDUSD (tỷ giá ngày)', interval: '10 phút' },
-  { id: 'sim', name: 'Mô phỏng nội bộ', endpoint: '—', serves: 'US30 (không có nguồn keyless)', interval: '1 giây' },
+  { id: 'gold', name: 'Gold-API', endpoint: 'https://api.gold-api.com/price/XAU', serves: 'XAUUSD realtime', interval: '20 giây' },
+  { id: 'silver', name: 'Gold-API (XAG)', endpoint: 'https://api.gold-api.com/price/XAG', serves: 'XAGUSD realtime', interval: '20 giây' },
+  { id: 'erapi', name: 'ER-API', endpoint: 'https://open.er-api.com/v6/latest/USD', serves: '10 cặp forex (tỷ giá ngày)', interval: '10 phút' },
 ] as const;
 
 SOURCE_DEFS.forEach((d) => initSource(d.id, d.name, d.endpoint, d.serves, d.interval));
 
-/** Vàng realtime */
-export async function fetchGoldQuote(): Promise<Quote | null> {
+async function fetchMetalQuote(id: 'gold' | 'silver', metal: 'XAU' | 'XAG', digits: number): Promise<Quote | null> {
   const t0 = now();
   try {
-    const d = await fetchJson('https://api.gold-api.com/price/XAU');
-    if (!d || typeof d.price !== 'number') throw new Error('bad payload');
-    markHealth('gold', true, now() - t0);
+    const d = await fetchJson(`https://api.gold-api.com/price/${metal}`);
+    if (!Number.isFinite(d?.price) || d.price <= 0) throw new Error('bad payload');
+    markHealth(id, true, now() - t0);
     return {
-      symbol: 'XAUUSD',
-      price: Number(d.price.toFixed(2)),
-      change24h: 0, // tính từ lịch sử poll ở tầng hook
-      source: 'LIVE',
-      sourceName: 'Gold-API',
-      updatedAt: now(),
+      symbol: metal + 'USD', price: Number(d.price.toFixed(digits)), change24h: 0,
+      source: 'LIVE', sourceName: 'Gold-API', updatedAt: now(),
     };
   } catch (e) {
-    markHealth('gold', false, null, e instanceof Error ? e.message : 'fetch failed');
+    markHealth(id, false, null, e instanceof Error ? e.message : 'fetch failed');
     return null;
   }
+}
+
+export const fetchGoldQuote = () => fetchMetalQuote('gold', 'XAU', 2);
+export const fetchSilverQuote = () => fetchMetalQuote('silver', 'XAG', 3);
+
+export async function fetchMetalQuotes(): Promise<Record<string, Quote>> {
+  const quotes = await Promise.all([fetchGoldQuote(), fetchSilverQuote()]);
+  const result: Record<string, Quote> = {};
+  for (const q of quotes) if (q) result[q.symbol] = q;
+  return result;
 }
 
 /** Forex từ ER-API (base USD) → suy ra các cặp */
@@ -125,75 +126,17 @@ export async function fetchForexQuotes(): Promise<Quote[]> {
   }
 }
 
-/** Crypto realtime từ Kraken ticker (có % 24h từ giá mở cửa) */
-export async function fetchCryptoQuotes(): Promise<Quote[]> {
-  const t0 = now();
-  try {
-    const d = await fetchJson('https://api.kraken.com/0/public/Ticker?pair=XBTUSD,ETHUSD');
-    const res = d?.result;
-    if (!res) throw new Error('bad payload');
-    markHealth('kraken', true, now() - t0);
-    const map: Record<string, string> = { XXBTZUSD: 'BTCUSD', XETHZUSD: 'ETHUSD' };
-    const out: Quote[] = [];
-    for (const [k, symbol] of Object.entries(map)) {
-      const t = res[k];
-      if (!t) continue;
-      const last = Number(t.c[0]);
-      const open = Number(t.o);
-      const chg = open > 0 ? Number((((last - open) / open) * 100).toFixed(2)) : 0;
-      out.push({
-        symbol,
-        price: Number(last.toFixed(2)),
-        change24h: chg,
-        source: 'LIVE',
-        sourceName: 'Kraken',
-        updatedAt: now(),
-      });
-    }
-    return out;
-  } catch (e) {
-    markHealth('kraken', false, null, e instanceof Error ? e.message : 'fetch failed');
-    return [];
-  }
-}
-
-/** Lịch sử nến Kraken để seed engine ngay lập tức (BTC/ETH) */
-export async function fetchKrakenHistory(krakenPair: string, intervalMin = 60): Promise<number[]> {
-  try {
-    const d = await fetchJson(`https://api.kraken.com/0/public/OHLC?pair=${krakenPair}&interval=${intervalMin}`);
-    const key = Object.keys(d?.result || {}).find((k) => k !== 'last');
-    const candles = key ? d.result[key] : [];
-    // close price = index 4
-    return candles.map((c: any[]) => Number(c[4])).filter((n: number) => n > 0);
-  } catch {
-    return [];
-  }
-}
-
-/** Gom tất cả nguồn — trả về map symbol → Quote */
+/** Gom giá của 12 mã trong lần mở cockpit. */
 export async function fetchAllQuotes(): Promise<Record<string, Quote>> {
-  const [gold, forex, crypto] = await Promise.all([
-    fetchGoldQuote(),
-    fetchForexQuotes(),
-    fetchCryptoQuotes(),
-  ]);
-  const map: Record<string, Quote> = {};
-  if (gold) map[gold.symbol] = gold;
-  for (const q of forex || []) map[q.symbol] = q;
-  for (const q of crypto || []) map[q.symbol] = q;
-  // Nguồn mô phỏng nội bộ luôn "khỏe"
-  markHealth('sim', true, 0);
-  return map;
+  const [quotes, forex] = await Promise.all([fetchMetalQuotes(), fetchForexQuotes()]);
+  for (const q of forex) quotes[q.symbol] = q;
+  return quotes;
 }
 
 /** Kiểm tra lại một nguồn theo yêu cầu người dùng (nút "Kiểm tra") */
 export async function testSource(id: string): Promise<boolean> {
   if (id === 'gold') return (await fetchGoldQuote()) !== null;
-  if (id === 'kraken') return (await fetchCryptoQuotes()).length > 0;
+  if (id === 'silver') return (await fetchSilverQuote()) !== null;
   if (id === 'erapi') return (await fetchForexQuotes()).length > 0;
-  if (id === 'sim') {
-    markHealth('sim', true, 0);
-    return true;
-  }
   return false;
 }

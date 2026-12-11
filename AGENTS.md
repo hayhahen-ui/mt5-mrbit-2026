@@ -24,6 +24,7 @@
 - **API positions** (`api-server/`, Render free): 8 endpoint + /healthz,
   Supabase (positions/account_state/flags/agent_actions/benchmarks/
   kaizen_findings/knowledge, migrations 001–004).
+- Dual-write: local là chính cho lệnh browser, server là mirror + là chính cho lệnh agent; đẩy đóng lệnh fire-once chưa retry (Wave C), browser không đọc lại vị thế từ server.
 - **API phụ** (Vercel `mt5-mrbit-2026-web`): fred, twelvedata proxy,
   ff-calendar, ai-proxy (13 provider), gold-flows, myfxbook-outlook.
 - **MQL5 EA** (`NexusPilot/`, ~2.927 dòng): 3 engine SMC/Trend/MeanRev,

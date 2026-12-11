@@ -61,7 +61,7 @@ export const SigTab: React.FC<SigTabProps> = ({
       : `Chưa có tín hiệu để chẩn đoán · ${ENGINE_IDS.map((e) => `${ENGINE_NAMES[e]}:${toggles[e] ? 'ON' : 'OFF'}`).join(' ')}`,
   });
 
-  const spreadLimit = asset ? (asset.category === 'Crypto' ? 25 : 2.5) : 2.5;
+  const spreadLimit = 2.5;
   const spreadOk = asset ? asset.spread <= spreadLimit : true;
   gates.push({
     id: 'spread', label: 'Spread', blocking: true,

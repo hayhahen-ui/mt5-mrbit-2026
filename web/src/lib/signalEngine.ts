@@ -7,11 +7,12 @@ import { ENGINE_NAMES, EngineId } from './engines';
 import { newsNearSymbol } from './news';
 import { RawFeatureInputs } from './neural/features';
 import { evalSessions } from './sessions';
+import { pipSizeOf, usdPerPipPerLot } from './account';
 import { currenciesForSymbol } from './symbolNews';
 
 /**
  * Signal Engine chạy trên DỮ LIỆU THẬT:
- * - Lịch sử giá: seed từ Kraken OHLC (BTC/ETH) + tích lũy live poll (các mã còn lại)
+ * - Lịch sử giá: seed từ nến TwelveData/lịch sử đã lưu + tích lũy báo giá
  * - Chỉ báo: EMA20, ROC, RSI14, độ biến động (stdev %)
  * - Phiên giao dịch + bộ lọc tin tức: tính bằng GIỜ THẬT
  * - Mọi lần đánh giá đều ghi nhật ký Kaizen (localStorage)
@@ -148,7 +149,7 @@ export function evaluateSignal(
   const newsFilter = checkNewsFilter(asset.symbol, news);
   const nearNews = newsNearSymbol(asset.symbol, news, currenciesForSymbol, 60);
   const historyReady = history.isReady(asset.symbol);
-  const spreadOk = asset.spread <= (asset.category === 'Crypto' ? 25 : 2.5);
+  const spreadOk = asset.spread <= 2.5;
 
   const rawFeatures: RawFeatureInputs = {
     price,
@@ -241,13 +242,13 @@ export function evaluateSignal(
   const tp1 = isBuy ? entry + riskDist : entry - riskDist;
   const tp2 = isBuy ? entry + riskDist * 2 : entry - riskDist * 2;
   const tp3 = isBuy ? entry + riskDist * 3 : entry - riskDist * 3;
-  const pipSize = asset.symbol.includes('JPY') ? 0.01 : asset.category === 'Forex' ? 0.0001 : 0.1;
+  const pipSize = pipSizeOf(asset.symbol);
   const toPips = (d: number) => Number((Math.abs(d) / pipSize).toFixed(1));
   const r = (x: number) => Number(x.toFixed(asset.digits));
 
   // Lot theo % rủi ro trên số liệu thật
   const riskAmount = equity * (riskPct / 100);
-  const pipValue = asset.category === 'Forex' ? 10 : 1;
+  const pipValue = asset.symbol === 'XAGUSD' ? usdPerPipPerLot(asset.symbol) : asset.category === 'Forex' ? 10 : 1;
   const slPips = Math.max(toPips(riskDist), 1);
   const suggestedLot = Math.max(0.01, Number((riskAmount / (slPips * pipValue)).toFixed(2)));
 

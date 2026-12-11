@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { checkApiOrigin, PROD_URL } from './lib/apiHealth';
 import { TabType, Asset, Signal, Position, AccountState, MarketContextState, JournalEntry, JournalOutcome, AutoCloseConfig } from './types';
 import {
+  isTradableSymbol,
   INITIAL_MARKET_CONTEXT,
   INITIAL_ACCOUNT
 } from './data/mockData';
@@ -61,6 +62,7 @@ export const App: React.FC = () => {
   /** Sổ tín hiệu — persist localStorage, nguồn số liệu thật cho tab LOG */
   const [journal, setJournal] = useState<JournalEntry[]>(() => loadJournal());
   const [positions, setPositions] = useState<Position[]>(() => loadPositions());
+  const legacyPositions = positions.filter((p) => !isTradableSymbol(p.symbol));
   /** Mirror ref để engine tự đóng đọc vị thế mới nhất trong effect giá */
   const positionsRef = useRef<Position[]>([]);
   useEffect(() => {
@@ -249,6 +251,10 @@ export const App: React.FC = () => {
 
   // 1-Click Order Execution: 3-Tier Split
   const handleExecuteTrade = (sig: Signal, totalLot: number) => {
+    if (!isTradableSymbol(sig.symbol)) {
+      showToast(`#${sig.symbol} không còn nguồn giá để mở lệnh.`);
+      return;
+    }
     // Chặn mở lệnh từ tín hiệu FLAT — ép kiểu 'as' trước đây tạo vị thế type='FLAT'
     // khiến P&L tính sai chiều (rơi vào nhánh SELL) và journal ghi direction vô nghĩa.
     if (sig.direction !== 'BUY' && sig.direction !== 'SELL') {
@@ -356,7 +362,7 @@ export const App: React.FC = () => {
     const pos = positionsRef.current.find((p) => p.id === id);
     if (!pos) return;
     const asset = assets.find((a) => a.symbol === pos.symbol);
-    const digits = asset ? asset.digits : 2;
+    const digits = asset?.digits;
     // Giá thoát ưu tiên giá live truyền vào (auto-close tính tươi, không mutate state),
     // fallback về pos.currentPrice cho các đường đóng tay.
     const px = livePrice ?? pos.currentPrice;
@@ -392,6 +398,8 @@ export const App: React.FC = () => {
 
   /** Cập nhật cấu hình tự đóng của một vị thế */
   const handleUpdateAuto = (id: string, patch: Partial<AutoCloseConfig>) => {
+    const cur = positionsRef.current.find((p) => p.id === id);
+    if (!cur || !isTradableSymbol(cur.symbol)) return;
     setPositions((prev) =>
       prev.map((p) =>
         p.id === id
@@ -400,7 +408,6 @@ export const App: React.FC = () => {
       )
     );
     // Dual-write cấu hình auto-close lên server (nấc 2)
-    const cur = positionsRef.current.find((p) => p.id === id);
     pushUpdatedPosition(id, { autoClose: { ...(cur?.autoClose || {}), ...patch } });
   };
 
@@ -487,6 +494,7 @@ export const App: React.FC = () => {
       showToast('Hiện không có vị thế nào đang mở.');
       return;
     }
+    for (const p of legacyPositions) handleCloseWithOutcome(p.id, 'MANUAL');
     setPositions([]);
     showToast('⚠️ Đã đóng toàn bộ các vị thế đang mở (Emergency Close All).');
   };
@@ -639,9 +647,18 @@ export const App: React.FC = () => {
               {activeTab === 'NEWS' && <NewsTab newsEvents={news} newsSource={newsSource} />}
               {activeTab === 'RESEARCH' && <ResearchTab signals={signals} />}
               {activeTab === 'CHART' && <ChartPanel assets={assets} journal={journal} initialSymbol={selectedAsset.symbol} news={news} />}
+              {activeTab === 'JOURNAL' && legacyPositions.map((p) => (
+                <div key={p.id} className="glass-panel p-3 flex items-center gap-3 text-xs flex-wrap">
+                  <strong>{p.symbol} · {p.type} {p.lot} lot · {p.tier}</strong>
+                  <span className="rounded bg-amber-950 px-2 py-1 text-amber-300">không còn nguồn giá — đóng tay</span>
+                  <span>Giá đã lưu {p.currentPrice} · P&amp;L ${p.pnl.toFixed(2)}</span>
+                  <button className="ml-auto px-3 py-1 rounded border border-slate-600"
+                    onClick={() => handleCloseWithOutcome(p.id, 'MANUAL')}>Đóng tay</button>
+                </div>
+              ))}
               {activeTab === 'JOURNAL' && (
                 <JournalTab
-                  positions={positions}
+                  positions={positions.filter((p) => isTradableSymbol(p.symbol))}
                   journal={journal}
                   defaultAuto={defaultAuto}
                   onDefaultAutoChange={handleDefaultAutoChange}

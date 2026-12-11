@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Asset, Signal, NewsEvent, MarketSnapshot, DataSource } from '../types';
 import { INITIAL_ASSETS } from '../data/mockData';
-import { fetchAllQuotes, fetchGoldQuote, fetchKrakenHistory } from '../lib/marketData';
+import { fetchAllQuotes, fetchMetalQuotes, fetchForexQuotes } from '../lib/marketData';
 import { Quote } from '../types';
 import { getTdKey, tdCandles, TD_LIST, TD_QUOTE_LIST, tdHasQuota, sleep, TD_GAP_MS, recordTdError, clearTdError } from '../lib/twelvedata';
 import { mergeTdCandles } from '../lib/tdStore';
@@ -36,8 +36,6 @@ export interface MarketDataState {
   lastUpdated: number;
   loading: boolean;
 }
-
-const KRAKEN_PAIR: Record<string, string> = { BTCUSD: 'XBTUSD', ETHUSD: 'ETHUSD' };
 
 /** Cache điểm vĩ mô (tính 1 lần, dùng cho mọi lần evaluate) */
 let macroCache: Record<string, { score: number | null; coveragePct: number }> | null = null;
@@ -82,19 +80,10 @@ async function getMacroScoresAsync(): Promise<Record<string, { score: number | n
     return out;
   } catch { return macroCache || {}; }
 }
-const CRYPTO_POLL_MS = 60000;
+const METALS_POLL_MS = 20_000;
 const FOREX_POLL_MS = 600000;
 const NEWS_POLL_MS = 900000;
-// Vàng poll nhanh riêng 20s (fix 15/10): quote 60s khiến cắt-lỗ-sớm trượt mạnh
-// trong thị trường rơi nhanh — bot chỉ cắt được ở quote đầu tiên nhìn thấy.
-// 20s ≈ 4.320 req/ngày, chỉ gọi gold-api, không ảnh hưởng nhịp forex/crypto.
-
-/**
- * Hook dữ liệu thị trường THẬT:
- * - Seed lịch sử Kraken cho BTC/ETH ngay khi mount (engine có tín hiệu tức thì)
- * - Poll giá thật theo lịch; US30 giữ mô phỏng 1s (ghi rõ SIM)
- * - Mỗi lần có giá mới → engine đánh giá lại tín hiệu + ghi nhật ký Kaizen
- */
+/** Poll kim loại mỗi 20 giây, tỷ giá forex mỗi 10 phút. */
 export function useMarketData(equity: number, riskPct: number): MarketDataState {
   const [state, setState] = useState<MarketDataState>({
     assets: INITIAL_ASSETS.map((a) => ({ ...a, dataSource: 'OFFLINE' as DataSource, sourceName: 'Đang kết nối…', warmup: '0/20' })),
@@ -106,6 +95,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
     loading: true,
   });
 
+  const newsRef = useRef<NewsEvent[]>([]);
   const historyRef = useRef(new PriceHistory());
   /** Giá forex mới nhất từ TwelveData { sym: { price, at } } */
   const tdRef = useRef<Record<string, { price: number; at: number }>>({});
@@ -179,6 +169,8 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
         if (g.accept) clean[sym] = q;
       }
 
+      if (Object.keys(clean).length === 0) return;
+
       // Nhật ký dữ liệu forex: ghi lịch sử giá (heatmap) + snapshot 15 phút
       try {
         const realPrices: Record<string, number> = {};
@@ -233,6 +225,8 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
         const snapshots: Record<string, MarketSnapshot> = {};
         const macroScores = getMacroScoresSync();
         const nextAssets = assets.map((a) => {
+          // Lịch sử warmup chưa xác nhận giá hiện tại.
+          if (a.dataSource === 'OFFLINE') return { ...a, signalDir: 'FLAT' as const, quality: 'Q2' as const };
           const macro = macroScores[a.symbol];
           const { signal, snapshot, rawFeatures } = evaluateSignal(
             {
@@ -313,14 +307,8 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
       // Di trú nhật ký nặng sang IndexedDB (1 lần, không mất dữ liệu)
       migrateKaizenToIdb().catch(() => { /* noop */ });
       migrateNeuralToIdb().catch(() => { /* noop */ });
-      const tdPromise = runTdCycle();
-      const [btcHist, ethHist, news] = await Promise.all([
-        fetchKrakenHistory('XBTUSD', 60),
-        fetchKrakenHistory('ETHUSD', 60),
-        fetchEconomicCalendar(),
-      ]);
+      await runTdCycle();
       if (cancelled) return;
-      await tdPromise; // nến 5m thật ưu tiên seed engine trước
       // Seed warmup engine từ kho giá localStorage — chỉ lấp mã chưa có nến TwelveData
       try {
         for (const sym of HEATMAP_SYMBOLS) {
@@ -329,58 +317,65 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
           if (closes.length >= 5) historyRef.current.seed(sym, closes);
         }
       } catch { /* bỏ qua */ }
-      if (btcHist.length) historyRef.current.seed('BTCUSD', btcHist);
-      if (ethHist.length) historyRef.current.seed('ETHUSD', ethHist);
-      setState((prev) => ({ ...prev, news, newsSource: getNewsSourceName() }));
-      const quotes = tdOverride(await fetchAllQuotes());
-      if (cancelled) return;
-      const freshNews = await fetchEconomicCalendar();
-      applyQuotes(quotes, freshNews);
+      const tdQuotes = tdOverride({});
+      applyQuotes(tdQuotes, newsRef.current);
     })();
     return () => { cancelled = true; };
   }, [applyQuotes]);
 
-  // Poll giá: crypto+vàng 60s, forex 10'
   useEffect(() => {
-    let forexTimer = 0;
-    const tickFast = async () => {
-      const quotes = tdOverride(await fetchAllQuotes());
-      const news = await fetchEconomicCalendar();
-      setState((prev) => ({ ...prev, news, newsSource: getNewsSourceName() }));
-      applyQuotes(quotes, news);
-    };
-    const fastId = window.setInterval(tickFast, CRYPTO_POLL_MS);
-    // Vàng poll nhanh 20s: chỉ gold-api, qua quoteGuard như thường lệ.
-    // Vòng auto-close trong App chạy theo mỗi lần assets đổi → cắt lỗ sát giá hơn.
-    const goldFastId = window.setInterval(async () => {
+    let cancelled = false;
+    let metalsBusy = false;
+    let forexBusy = false;
+    const tickMetals = async () => {
+      if (metalsBusy) return;
+      metalsBusy = true;
       try {
-        const q = await fetchGoldQuote();
-        if (q) applyQuotes({ XAUUSD: q }, []);
-      } catch { /* lỗi mạng thì bỏ qua, 20s sau thử lại */ }
-    }, 20000);
-    // Tự tỉnh lại khi tab hiện lại: trình duyệt treo/throttle timer của tab nền
-    // (thậm chí discard tab) nên giá đứng yên cho tới khi user click lung tung.
-    // Nghe visibilitychange + focus: vừa quay lại tab là kéo giá mới ngay,
-    // không chờ tới kỳ poll kế tiếp, không cần click vào trong trang.
+        const quotes = await fetchMetalQuotes();
+        if (!cancelled) applyQuotes(quotes, newsRef.current);
+      } finally { metalsBusy = false; }
+    };
+    const tickForex = async () => {
+      if (forexBusy) return;
+      forexBusy = true;
+      try {
+        const rows = await fetchForexQuotes();
+        const quotes = Object.fromEntries(rows.map((q) => [q.symbol, q]));
+        if (!cancelled) applyQuotes(tdOverride(quotes), newsRef.current);
+      } finally { forexBusy = false; }
+    };
+    const tickNews = async () => {
+      const news = await fetchEconomicCalendar();
+      if (cancelled) return;
+      newsRef.current = news;
+      setState((prev) => ({ ...prev, news, newsSource: getNewsSourceName() }));
+    };
+    const tickAll = async () => {
+      if (metalsBusy || forexBusy) return;
+      metalsBusy = forexBusy = true;
+      try {
+        const [quotes] = await Promise.all([fetchAllQuotes(), tickNews()]);
+        if (!cancelled) {
+          applyQuotes(tdOverride(quotes), newsRef.current);
+          setState((prev) => ({ ...prev, loading: false }));
+        }
+      } finally {
+        metalsBusy = forexBusy = false;
+      }
+    };
     const refreshNow = () => {
       if (document.visibilityState === 'hidden') return;
-      void tickFast();
-      void (async () => {
-        try {
-          const q = await fetchGoldQuote();
-          if (q) applyQuotes({ XAUUSD: q }, []);
-        } catch { /* lần poll 20s kế tiếp thử lại */ }
-      })();
+      void tickAll();
     };
+    void tickAll();
+    const metalsTimer = window.setInterval(tickMetals, METALS_POLL_MS);
+    const forexTimer = window.setInterval(tickForex, FOREX_POLL_MS);
     document.addEventListener('visibilitychange', refreshNow);
     window.addEventListener('focus', refreshNow);
-    // Forex trong fetchAllQuotes đã gộp; tách nhịp riêng để đỡ tải:
-    forexTimer = window.setInterval(async () => {
-      const quotes = tdOverride(await fetchAllQuotes());
-      const news = await fetchEconomicCalendar();
-      applyQuotes(quotes, news);
-    }, FOREX_POLL_MS);
-    const tdManual = () => { runTdCycle(); };
+    const tdManual = async () => {
+      const ok = await runTdCycle();
+      if (!cancelled && ok) applyQuotes(tdOverride({}), newsRef.current);
+    };
     window.addEventListener('td-refresh-now', tdManual);
     // TwelveData: làm mới nến 5m mỗi 30 phút (~530 credit/ngày cho 11 mã, trong hạn 800)
     // GitHub auto-sync masterdata mỗi 15 phút (chỉ khi user bật + có PAT)
@@ -389,22 +384,11 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
         if (ghAutoSync() && getGhPat()) await ghSyncNow();
       } catch { /* lỗi mạng thì bỏ qua, lần sau thử lại */ }
     }, 15 * 60_000);
-    const tdId = window.setInterval(async () => {
-      const ok = await runTdCycle();
-      if (ok) {
-        const quotes = tdOverride(await fetchAllQuotes());
-        const news = await fetchEconomicCalendar();
-        setState((prev) => ({ ...prev, news, newsSource: getNewsSourceName() }));
-        applyQuotes(quotes, news);
-      }
-    }, 30 * 60_000);
-    const newsId = window.setInterval(async () => {
-      const news = await fetchEconomicCalendar();
-      setState((prev) => ({ ...prev, news, newsSource: getNewsSourceName() }));
-    }, NEWS_POLL_MS);
+    const tdId = window.setInterval(tdManual, 30 * 60_000);
+    const newsId = window.setInterval(tickNews, NEWS_POLL_MS);
     return () => {
-      window.clearInterval(fastId);
-      window.clearInterval(goldFastId);
+      cancelled = true;
+      window.clearInterval(metalsTimer);
       window.clearInterval(forexTimer);
       window.clearInterval(newsId);
       window.clearInterval(tdId);
@@ -414,24 +398,6 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
       window.removeEventListener('focus', refreshNow);
     };
   }, [applyQuotes]);
-
-  // US30 mô phỏng 1s (không có nguồn keyless) — ghi rõ SIM
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      const history = historyRef.current;
-      setState((prev) => {
-        const assets = prev.assets.map((a) => {
-          if (a.symbol !== 'US30') return a;
-          const delta = (Math.random() - 0.49) * 8;
-          const price = Number((a.price + delta).toFixed(a.digits));
-          history.push(a.symbol, price);
-          return { ...a, price, dataSource: 'SIM' as DataSource, sourceName: 'Mô phỏng', updatedAt: Date.now(), warmup: history.warmup(a.symbol) };
-        });
-        return { ...prev, assets };
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, []);
 
   return state;
 }
