@@ -73,7 +73,9 @@ async function fetchMetalQuote(id: 'gold' | 'silver', metal: 'XAU' | 'XAG', digi
     markHealth(id, true, now() - t0);
     return {
       symbol: metal + 'USD', price: Number(d.price.toFixed(digits)), change24h: 0,
-      source: 'LIVE', sourceName: 'Gold-API', updatedAt: now(),
+      // Preserve provider time. A missing timestamp cannot serve as a verification sample.
+      source: 'LIVE', sourceName: 'Gold-API',
+      updatedAt: typeof d.updatedAt === 'string' ? Date.parse(d.updatedAt) : NaN,
     };
   } catch (e) {
     markHealth(id, false, null, e instanceof Error ? e.message : 'fetch failed');

@@ -7,6 +7,7 @@ import { KaizenAnalysis } from '../../types';
 import { fmtLocalTime } from '../../lib/time';
 import { entryPnlNetUsd, fmtUsd, realizedPnlNetUsd, realizedPnlNetUsdClean } from '../../lib/account';
 import { verifyRows, decidedStats, reconcile, dataQuality, symbolSubtotals, VerifyRow } from '../../lib/reportVerify';
+import { subscribeVerify, verifyCsv, verifySnapshot, verifyStats } from '../../lib/verifyStore';
 import { SharedPanel } from '../SharedPanel';
 import { BenchmarkPanel } from '../BenchmarkPanel';
 import { KaizenEnginePanel } from '../KaizenEnginePanel';
@@ -63,6 +64,72 @@ const VerifyTable: React.FC<{ list: VerifyRow[]; rest: number }> = ({ list, rest
     <div className="text-[10px] text-slate-600 pt-1 font-sans">*Pips = tính lại từ giá vào/ra (tự chữa bản ghi cũ), không phải cột pips thô đã lưu.</div>
   </div>
 );
+
+function MarkVerification() {
+  const [view, setView] = useState(verifySnapshot);
+  const [page, setPage] = useState(0);
+  useEffect(() => {
+    const refresh = () => setView(verifySnapshot());
+    const unsubscribe = subscribeVerify(refresh);
+    refresh();
+    return unsubscribe;
+  }, []);
+  const stats = React.useMemo(() => verifyStats(view.records), [view.records]);
+  const pages = Math.max(1, Math.ceil(view.records.length / 50));
+  const current = Math.min(page, pages - 1);
+  const end = Math.max(0, view.records.length - current * 50);
+  const rows = view.records.slice(Math.max(0, end - 50), end).reverse();
+  const fmtR = (r: number | null) => r === null ? '—' : (r > 0 ? '+' : '') + r.toFixed(2);
+  const exportCsv = () => {
+    const url = URL.createObjectURL(new Blob(['\ufeff', verifyCsv(view.records)], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'NexusPilot-mark-R.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  return (
+    <section className="glass-panel p-5 space-y-3 text-xs" aria-label="Kiểm chứng mark R">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-bold text-slate-200">Kiểm chứng mark R · Vàng và bạc</h2>
+        <button className="px-3 py-2 rounded-lg bg-sky-500 text-slate-950 font-bold disabled:opacity-40"
+          onClick={exportCsv} disabled={!view.records.length}>Xuất CSV</button>
+      </div>
+      {view.full && <p role="alert" className="text-amber-300">Kho đầy bản đang chờ. Tạm dừng ghi tín hiệu mới đến khi có bản chấm xong.</p>}
+      {view.storageError && <p role="alert" className="text-amber-300">Không đọc hoặc ghi được kho kiểm chứng. Hãy kiểm tra dung lượng và quyền lưu của trình duyệt.</p>}
+      <p className="font-mono text-slate-300">Bản đang chờ {stats.pending} · Bản đã chấm xong {stats.graded} · Mốc missed {stats.missedMarks} · Mốc missed nền {stats.missedBackground}</p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-xs">
+          <caption className="text-left text-slate-400 pb-1">Tỷ lệ mark R +30 phút dương trên số mốc +30 phút có giá</caption>
+          <thead><tr>{['Mã', 'Điểm kỹ thuật', 'Số dương / có giá', 'Tỷ lệ'].map(h => <th key={h}>{h}</th>)}</tr></thead>
+          <tbody>{stats.groups.map(g => <tr key={g.symbol + g.min} className="border-t border-[#1e2b48]">
+            <td>{g.symbol}</td><td>{g.min === 65 ? '65–79' : '≥80'}</td><td>{g.wins}/{g.total}</td>
+            <td>{g.total ? (g.wins * 100 / g.total).toFixed(1) + '%' : '—'}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+      {rows.length > 0 ? <div className="overflow-x-auto">
+        <table className="w-full whitespace-nowrap text-left font-mono text-xs">
+          <thead><tr>{['Giờ ghi', 'Mã', 'Hướng', 'Điểm', 'Entry', 'mark_R_15', 'mark_R_30', 'settled_R', 'Cờ'].map(h => <th className="pr-2" key={h}>{h}</th>)}</tr></thead>
+          <tbody>{rows.map(r => <tr key={r.signalId} className="border-t border-[#1e2b48]">
+            <td className="pr-2">{new Date(r.ts).toLocaleString('vi-VN')}</td><td>{r.symbol}</td><td>{r.direction}</td>
+            <td>{r.score}</td><td>{r.entry}</td><td>{fmtR(r.markR15)}</td><td>{fmtR(r.markR30)}</td><td>{fmtR(r.settledR)}</td>
+            <td>{[...(r.blockedNews ? ['blocked_news'] : []), ...r.flags].join(' · ') || '—'}</td>
+          </tr>)}</tbody>
+        </table>
+      </div> : <p className="text-slate-400">Chưa ghi nhận tín hiệu kim loại đạt 65 điểm.</p>}
+      {pages > 1 && <div className="flex items-center gap-3">
+        <button disabled={!current} onClick={() => setPage(current - 1)}>Trang trước</button>
+        <span>{current + 1} / {pages}</span>
+        <button disabled={current + 1 === pages} onClick={() => setPage(current + 1)}>Trang sau</button>
+      </div>}
+      <p className="text-slate-400">Mốc dùng giá LIVE gần nhất trong ±2 phút. Tab nền có thể chỉ chạy mỗi ~60 giây hoặc bị đóng băng nên có thể lỡ mốc.
+        settled_R dùng lần chạm SL/TP1 quan sát được trong 30 phút và có thể bỏ sót lần chạm giữa hai lượt lấy giá 20 giây.
+        Dữ liệu lưu trên trình duyệt này. Xóa dữ liệu trình duyệt sẽ mất sổ, hãy xuất CSV để lưu bản ngoài.</p>
+    </section>
+  );
+}
+
 
 export const LogTab: React.FC<LogTabProps> = ({ journal, positions = [], onClearJournal, onClearKaizen, onResetAll, resetMark }) => {
   const [range, setRange] = useState<RangeKey>('ALL');
@@ -172,6 +239,7 @@ ${rows}
 
   return (
     <div className="space-y-4">
+      <MarkVerification />
       <SharedPanel journal={journal} positions={positions} />
       {/* REPORT — bộ lọc + 4 thẻ kiểu EA Autopilot */}
       <div className="glass-panel p-5 space-y-4">
