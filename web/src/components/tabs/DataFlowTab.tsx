@@ -281,7 +281,7 @@ export default function DataFlowTab() {
           {/* Cột 4: Engine → Tín hiệu */}
           <FlowColumn title="4. ENGINE → TÍN HIỆU" icon="🎯" color="#34d399">
             <FlowNode title="directionScore" desc="FRED + WGC → macroScore" live={statuses['fred']?.ok === true && statuses['wgc']?.ok === true} />
-            <FlowNode title="signalEngine" desc="7 yếu tố + macroAdj" live={okCount > 0} />
+            <FlowNode title="signalEngine" desc="3 yếu tố (max 45 → 0–100) + macroAdj" live={okCount > 0} />
             <FlowNode title="FLIGHT / RADAR" desc="Tín hiệu hiển thị" live={okCount > 0} />
             <FlowNode title="AI Proxy" desc="13 provider phân tích" live={true} />
           </FlowColumn>

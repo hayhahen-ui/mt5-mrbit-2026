@@ -64,6 +64,8 @@
 
 ## Quy trình làm việc
 
+Mỗi wave cập nhật [EVIDENCE.md](EVIDENCE.md) với commit, kết quả test và bằng chứng triển khai. Số liệu không tái lập được ghi vào cột **Not verified**.
+
 0. **Relay 3 bên (user chốt 11/12/2026, áp cho MT5 như Trade.2026):**
    Muse soạn brief/spec → **ML AI Code soi spec** (Opus 5.5R Unlimited,
    Thinking High) → **GPT code** trong workspace ChatGPT (GPT-6.2 Astra,
@@ -97,4 +99,4 @@
   Heartbeat dữ liệu phải nhìn thấy được trên cockpit.
 - Journal ghi trùng 2–3 lần/lệnh → dedup trước mọi thống kê/train.
 - Neural IndexedDB phình 689 MB/173k bản ghi → trần bản ghi + xoay kho có backup.
-- npm audit chưa chạy được (registry chặn) → tuyệt đối không báo "audit xong".
+- Khi registry chặn npm audit, ghi rõ chưa chạy được. Kết quả lần chạy ngày 11/12/2026 nằm trong EVIDENCE.md.

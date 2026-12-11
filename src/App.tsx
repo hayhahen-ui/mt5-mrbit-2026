@@ -21,6 +21,7 @@ import { retryPendingPositions, pushOpenedPositions, pushClosedPosition, pushUpd
 import { entryPnlNetUsd, livePnlUsd, livePnlNetUsd, feeRoundTripUsd, usdCutFloor, pipSizeOf } from './lib/account';
 import { LogTab } from './components/tabs/LogTab';
 import { JournalTab } from './components/tabs/JournalTab';
+import { useFeePreset } from './components/FeePresetSettings';
 import { HelpTab } from './components/tabs/HelpTab';
 import { loadJournal, saveJournal, clearJournal, entryFromPosition, OUTCOME_META } from './lib/journal';
 import { checkNewsFilter, totalScore } from './lib/scoring';
@@ -60,6 +61,7 @@ export const App: React.FC = () => {
   const [account, setAccount] = useState<AccountState>(INITIAL_ACCOUNT);
   /** Vốn ảo do người dùng chọn — Balance/Equity tính thật từ sổ + lệnh đang mở */
   const [startBalance, setStartBalance] = useState<number>(() => loadStartBalance());
+  const feePreset = useFeePreset();
   /** Sổ tín hiệu — persist localStorage, nguồn số liệu thật cho tab LOG */
   const [journal, setJournal] = useState<JournalEntry[]>(() => loadJournal());
   const [positions, setPositions] = useState<Position[]>(() => loadPositions());
@@ -89,7 +91,7 @@ export const App: React.FC = () => {
     }
   };
   /** Balance/Equity THẬT của tài khoản vốn ảo — NET (đã trừ phí, Wave 1) */
-  const realizedPnl = realizedPnlNetUsd(journal);
+  const realizedPnl = realizedPnlNetUsd(journal, feePreset);
   const floatingPnl = positions.reduce((a, p) => a + (p.pnl || 0), 0);
   const liveBalance = Number((startBalance + realizedPnl).toFixed(2));
   const liveEquity = Number((liveBalance + floatingPnl).toFixed(2));
@@ -185,7 +187,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Ignore if user is typing in an input
-      if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName)) return;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName)) return;
 
       const key = e.key.toUpperCase();
       switch (key) {
@@ -244,7 +246,7 @@ export const App: React.FC = () => {
         if (!fresh) return p;
         // P&L thả nổi NET (gross − phí khứ hồi, Wave 1) để Equity khớp Balance NET.
         // Công thức gross dùng chung livePnlUsd (bug 14/10: inline cũ đánh giá thấp XAUUSD 100 lần)
-        const pnl = livePnlNetUsd(p.symbol, p.type, p.entryPrice, curAsset.price, p.lot);
+        const pnl = livePnlNetUsd(p.symbol, p.type, p.entryPrice, curAsset.price, p.lot, feePreset);
         const pipSize = pipSizeOf(p.symbol);
         const diff = p.type === 'BUY' ? curAsset.price - p.entryPrice : p.entryPrice - curAsset.price;
         const pips = diff / pipSize;
@@ -256,7 +258,7 @@ export const App: React.FC = () => {
         };
       })
     );
-  }, [assets]);
+  }, [assets, feePreset]);
 
   // 1-Click Order Execution: 3-Tier Split
   const handleExecuteTrade = (sig: Signal, totalLot: number) => {
