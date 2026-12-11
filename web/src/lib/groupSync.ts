@@ -65,6 +65,9 @@ export function shareLink(group: string): string {
 }
 
 export interface SharedEntry {
+  signalId?: string;
+  entryTs?: number;
+  tier?: 'TP1' | 'TP2' | 'TP3' | 'SINGLE';
   ts: number;
   type: string;
   symbol: string;

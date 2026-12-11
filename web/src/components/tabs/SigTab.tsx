@@ -7,7 +7,7 @@ import {
   getEngineToggles, setEngineToggle,
 } from '../../lib/engines';
 import { evalSessions } from '../../lib/sessions';
-import { currentSession } from '../../lib/signalEngine';
+import { currentSession, entryGate } from '../../lib/signalEngine';
 import { guardStats } from '../../lib/quoteGuard';
 
 interface SigTabProps {
@@ -94,6 +94,13 @@ export const SigTab: React.FC<SigTabProps> = ({
     detail: `Warmup ${warmup} · nguồn ${src}${ageMin !== null ? ` · giá cách đây ${ageMin} phút` : ''} · đã chặn ${gs.rejected} tick ảo`,
   });
 
+  if (signal && signal.direction !== 'FLAT' && asset) {
+    const gate = entryGate(signal, asset.price);
+    gates.push({
+      id: 'rr-fomo', label: `RR TP1 ${gate.rr.toFixed(2)}`, blocking: true,
+      pass: !gate.reasons.length, detail: gate.reasons.join(' · ') || 'Đạt RR tối thiểu 1,6',
+    });
+  }
   const blockedGates = gates.filter((g) => g.blocking && g.pass === false);
   const allClear = blockedGates.length === 0;
 

@@ -47,7 +47,12 @@ export default async function handler(req, res) {
       exit_price: exitPrice,
       outcome,
       close_note: String(body.note || '').slice(0, 200) || null,
-    }, { id: `eq.${id}` });
+    }, { id: `eq.${id}`, status: 'eq.open' });
+    if (!updated?.length) {
+      const closed = await q('/positions', { id: `eq.${id}`, select: '*', limit: 1 });
+      if (closed?.[0]?.status === 'closed') return res.status(200).json({ ok: true, already_closed: true, position: closed[0] });
+      return res.status(409).json({ ok: false, error: 'Chưa xác nhận được trạng thái đóng.' });
+    }
     await logAction({ agent: agentName, action: 'close', position_id: id, params: { outcome, exitPrice }, result: `pnl $${pnl}` });
     return res.status(200).json({ ok: true, position: (updated && updated[0]) || null, pnlUsd: pnl });
   } catch (e) {

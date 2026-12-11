@@ -21,7 +21,7 @@ const posUrl = (path: string) => `${POS_BASE}${path}`;
 const PUSHED_KEY = 'nexuspilot-synced-positions-v1';
 const UNAVAIL_KEY = 'nexuspilot-server-unavail-until';
 
-let availCache: boolean | null = null;
+let retryAfter = 0;
 
 function getPushed(): Set<string> {
   try {
@@ -41,11 +41,13 @@ function markPushed(id: string) {
   } catch { /* noop */ }
 }
 function markUnavailable() {
+  retryAfter = Date.now() + 5 * 60_000;
   try {
-    localStorage.setItem(UNAVAIL_KEY, String(Date.now() + 5 * 60 * 1000));
+    localStorage.setItem(UNAVAIL_KEY, String(retryAfter));
   } catch { /* noop */ }
 }
 function isMarkedUnavailable(): boolean {
+  if (Date.now() < retryAfter) return true;
   try {
     return Date.now() < Number(localStorage.getItem(UNAVAIL_KEY) || 0);
   } catch {
@@ -53,22 +55,22 @@ function isMarkedUnavailable(): boolean {
   }
 }
 
-async function post(path: string, body: unknown): Promise<boolean> {
-  if (availCache === false || isMarkedUnavailable()) return false;
+async function post(path: string, body: unknown, requireAck = false): Promise<boolean> {
+  if (isMarkedUnavailable()) return false;
   try {
     const r = await fetch(posUrl(path), {
       method: 'POST',
+      signal: AbortSignal.timeout(15_000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     if (r.status === 503) {
-      availCache = false;
       markUnavailable(); // server chưa cấu hình → đừng spam
       return false;
     }
-    if (!r.ok) return false;
-    if (availCache === null) availCache = true;
-    return true;
+    // Lệnh đã đóng trên server: bản sửa còn chờ đã hết hiệu lực.
+    if (path === '/api/position-update' && r.status === 409) return true;
+    return r.ok && (!requireAck || (await r.json()).ok === true);
   } catch {
     return false;
   }
@@ -90,6 +92,7 @@ export function pushOpenedPositions(positions: Position[], deviceId: string): vo
       tp: p.tp,
       tier: p.tier,
       autoClose: p.autoClose || {},
+      manualRiskOverride: p.manualRiskOverride,
       deviceId,
       kaizenId: p.kaizenId || undefined,
       created_by: 'browser',
@@ -97,15 +100,98 @@ export function pushOpenedPositions(positions: Position[], deviceId: string): vo
   }
 }
 
-/** Đẩy sự kiện đóng lệnh lên server. */
-export function pushClosedPosition(id: string, outcome: string, exitPrice: number, note?: string): void {
-  post('/api/position-close', { id, outcome, exitPrice, note: note || '', created_by: 'browser' })
-    .then((ok) => { if (ok) markPushed(id); });
+type Update = { sl?: number; autoClose?: unknown };
+type Command = { id: string; patch: Update } | { id: string; outcome: string; exitPrice: number; note: string };
+const QUEUE = 'nexuspilot-position-outbox-v1:';
+// Mỗi ý định có khóa riêng: ACK chậm không thể xóa thay đổi mới hơn từ tab khác.
+const memory = new Map<string, string>();
+let serial = 0;
+
+function pending(): [string, Command][] {
+  const records = new Map(memory);
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(QUEUE)) continue;
+      const raw = localStorage.getItem(key);
+      if (raw) records.set(key, raw);
+    }
+  } catch { /* Tiếp tục gửi các mục trong RAM khi trình duyệt chặn storage. */ }
+  const result: [string, Command][] = [];
+  for (const key of [...records.keys()].sort()) {
+    try {
+      const cmd = JSON.parse(records.get(key)!);
+      if (cmd && typeof cmd.id === 'string' && (cmd.patch || cmd.outcome)) result.push([key, cmd]);
+    } catch { console.warn('Mục đồng bộ hỏng được giữ lại để kiểm tra.', key); }
+  }
+  return result;
 }
 
-/** Đẩy cập nhật (dời SL/BE, sửa autoClose) lên server. */
-export function pushUpdatedPosition(id: string, patch: { sl?: number; autoClose?: unknown }): void {
-  post('/api/position-update', { id, ...patch, created_by: 'browser' });
+function enqueue(command: Command): void {
+  const key = QUEUE + Date.now() + ':' + String(++serial).padStart(12, '0') + ':' + Math.random().toString(36).slice(2);
+  const raw = JSON.stringify(command);
+  try { localStorage.setItem(key, raw); }
+  catch {
+    memory.set(key, raw);
+    console.warn('Không lưu được hàng đợi đồng bộ. Giữ tab mở để gửi lại.');
+  }
+  void flush();
+}
+
+async function sendPending(): Promise<void> {
+  const batches = new Map<string, { keys: string[]; patch: Update; close?: Extract<Command, { outcome: string }> }>();
+  for (const [key, cmd] of pending()) {
+    const batch = batches.get(cmd.id) ?? { keys: [] as string[], patch: {}, close: undefined };
+    batch.keys.push(key);
+    if ('patch' in cmd) Object.assign(batch.patch, cmd.patch);
+    else batch.close ??= cmd;
+    batches.set(cmd.id, batch);
+  }
+  for (const [id, batch] of batches) {
+    const base = { id, created_by: 'browser' };
+    let ok = true;
+    if (Object.keys(batch.patch).length) {
+      ok = await post('/api/position-update', { ...base, ...batch.patch }, true);
+    }
+    if (batch.close) {
+      ok = await post('/api/position-close', { ...base, ...batch.close }, true);
+      if (ok) markPushed(id);
+    }
+    if (ok) for (const key of batch.keys) {
+      memory.delete(key);
+      try { localStorage.removeItem(key); } catch { /* Gửi lại theo id ở nhịp sau. */ }
+    }
+  }
+}
+
+let sending: Promise<void> | undefined;
+let dirty = false;
+function flush(): Promise<void> {
+  dirty = true;
+  if (!sending) {
+    const drain = async () => {
+      do {
+        dirty = false;
+        await sendPending();
+      } while (dirty);
+    };
+    const locks = globalThis.navigator?.locks;
+    sending = (async () => {
+      if (locks) await locks.request(QUEUE, drain);
+      else await drain();
+    })()
+      .catch((e) => { console.warn('Chưa gửi được hàng đợi vị thế.', e); })
+      .finally(() => { sending = undefined; if (dirty) void flush(); });
+  }
+  return sending;
+}
+
+export function pushClosedPosition(id: string, outcome: string, exitPrice: number, note = ''): void {
+  enqueue({ id, outcome, exitPrice, note });
+}
+
+export function pushUpdatedPosition(id: string, patch: Update): void {
+  enqueue({ id, patch });
 }
 
 /** Đẩy trạng thái tài khoản (để agent-brief có equity/margin tươi). */
@@ -118,14 +204,14 @@ export function pushAccountState(s: {
 
 /** Kiểm tra server có sẵn không (dùng cho UI badge). */
 export async function checkServerAvailable(): Promise<boolean> {
-  if (availCache !== null) return availCache;
   if (isMarkedUnavailable()) return false;
   try {
-    const r = await fetch(posUrl('/api/positions?status=open&limit=1'));
-    if (r.status === 503) { availCache = false; markUnavailable(); return false; }
-    availCache = r.ok;
+    const r = await fetch(posUrl('/api/positions?status=open&limit=1'), { signal: AbortSignal.timeout(15_000) });
+    if (r.status === 503) markUnavailable();
     return r.ok;
-  } catch {
-    return false;
-  }
+  } catch { return false; }
+}
+
+export async function retryPendingPositions(): Promise<void> {
+  if (pending().length && await checkServerAvailable()) await flush();
 }

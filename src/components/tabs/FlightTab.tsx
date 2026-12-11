@@ -81,7 +81,7 @@ export const FlightTab: React.FC<FlightTabProps> = ({
 
   const pipSize = pipSizeOf(asset.symbol);
   const usdPip = usdPerPipPerLot(asset.symbol, asset.price); // JPY cần giá thật (1000/giá), không dùng fallback
-  const entry = signal.entryPrice;
+  const entry = asset.price;
   const planLot = Math.max(0.01, parseFloat(plan.lot) || 0);
   const planSL = parseFloat(plan.sl);
   const planTP = [parseFloat(plan.tp1), parseFloat(plan.tp2), parseFloat(plan.tp3)];

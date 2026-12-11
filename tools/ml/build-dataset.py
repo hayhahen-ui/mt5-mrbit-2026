@@ -7,7 +7,7 @@ dong that (type='trade', outcome TP/SL/TIME/MANUAL, rMultiple that), khong phai 
 
 Quy trinh:
   1. Tai 3 log shared tu GitHub (nhanh data).
-  2. Dedup theo (symbol, direction, entry, exit, ts) — journal hien co event trung lap.
+  2. Dedup theo signalId, tier va lan mo; log cu dung khoa gia + ts.
   3. Nhan: win = rMultiple > 0 (ket qua THAT, da tru phi theo cach app tinh).
   4. Features tai thoi diem vao lenh (khong lookahead):
        symbol, direction, session (Sydney/Tokyo/London/NewYork theo dung dinh nghia
@@ -22,6 +22,7 @@ Ghi chu trung thuc:
 Chay: python3 tools/ml/build-dataset.py [--out dataset.json]
 """
 import json
+import re
 import sys
 import urllib.request
 from collections import Counter
@@ -69,6 +70,37 @@ def fetch_log(group: str) -> list:
     return events
 
 
+def dedup_trades(trades: list) -> list:
+    identified = {}
+    legacy = {}
+    known_tiers = {}
+    for event in trades:
+        old_key = tuple(event.get(k) for k in ("symbol", "direction", "entry", "exit", "ts"))
+        tier = event.get("tier")
+        if not tier:
+            # Backfill cu ghi tier dau note ("[auto] TP2 ...").
+            m = re.match(r"^(?:\[auto\]\s*)?(TP[123]|SINGLE)\b", event.get("note") or "")
+            tier = m.group(1) if m else None
+        if event.get("signalId"):
+            key = (event["signalId"], tier, event.get("entryTs"))
+            bucket = identified
+            known_tiers.setdefault(old_key, set()).add(tier)
+        else:
+            bucket = legacy.setdefault(old_key, {})
+            key = tier
+        if key not in bucket or bucket[key].get("rMultiple") is None:
+            bucket[key] = event
+
+    rows = list(identified.values())
+    for old_key, by_tier in legacy.items():
+        known = known_tiers.get(old_key, set())
+        for tier, event in by_tier.items():
+            if tier in known or (tier is None and (known or len(by_tier) > 1)):
+                continue
+            rows.append(event)
+    return rows
+
+
 def main() -> int:
     out_path = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else None
 
@@ -80,23 +112,15 @@ def main() -> int:
             print(f"[WARN] khong tai duoc {g}: {e}", file=sys.stderr)
 
     trades = [e for e in events if e.get("type") == "trade"]
-    # Dedup: journal hien ghi trung 2-3 lan cho cung 1 lenh
-    seen: dict = {}
-    dups = 0
-    for e in trades:
-        k = (e.get("symbol"), e.get("direction"), e.get("entry"), e.get("exit"), e.get("ts"))
-        if k in seen:
-            dups += 1
-        else:
-            seen[k] = e
-    uniq = list(seen.values())
+    uniq = dedup_trades(trades)
+    dups = len(trades) - len(uniq)
 
     samples = []
     for e in uniq:
         r = e.get("rMultiple")
         if r is None:
             continue  # thieu nhan -> bo, khong doan
-        ts = e["ts"]
+        ts = e.get("entryTs") or e["ts"]
         dt_vn = datetime.fromtimestamp(ts / 1000, tz=VN)
         sess = sessions_at(ts)
         samples.append({
@@ -120,6 +144,7 @@ def main() -> int:
     wins = sum(s["label_win"] for s in samples)
     print("=== P2 dataset builder — journal THAT (shared log, nhanh data) ===")
     print(f"events: {len(events)} | trade events: {len(trades)} | trung lap loai bo: {dups}")
+    print(f"trade sau dedup: {len(uniq)}")
     print(f"mau hop le (co nhan rMultiple): {n}")
     if n:
         print(f"win rate (rMultiple>0): {100*wins/n:.1f}% ({wins}/{n})")

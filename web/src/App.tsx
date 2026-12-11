@@ -16,7 +16,8 @@ import { NewsTab } from './components/tabs/NewsTab';
 import { ResearchTab } from './components/tabs/ResearchTab';
 import DataFlowTab from './components/tabs/DataFlowTab';
 import { getGroupId, getDeviceId, pushShared, lastPushedTs, markPushed } from './lib/groupSync';
-import { pushOpenedPositions, pushClosedPosition, pushUpdatedPosition, pushAccountState } from './lib/serverSync';
+import { entryGate } from './lib/signalEngine';
+import { retryPendingPositions, pushOpenedPositions, pushClosedPosition, pushUpdatedPosition, pushAccountState } from './lib/serverSync';
 import { entryPnlNetUsd, livePnlUsd, livePnlNetUsd, feeRoundTripUsd, usdCutFloor, pipSizeOf } from './lib/account';
 import { LogTab } from './components/tabs/LogTab';
 import { JournalTab } from './components/tabs/JournalTab';
@@ -122,6 +123,14 @@ export const App: React.FC = () => {
   useEffect(() => {
     saveJournal(journal);
   }, [journal]);
+
+  useEffect(() => {
+    const retry = () => { void retryPendingPositions(); };
+    retry();
+    const id = window.setInterval(retry, 60_000);
+    window.addEventListener('online', retry);
+    return () => { window.clearInterval(id); window.removeEventListener('online', retry); };
+  }, []);
 
   // Đẩy trạng thái tài khoản lên server định kỳ 15' (nấc 2: agent-brief đọc).
   // Fire-and-forget; server chưa cấu hình → serverSync tự im lặng.
@@ -261,6 +270,19 @@ export const App: React.FC = () => {
       showToast(`⛔ Không mở lệnh: tín hiệu #${sig.symbol} đang FLAT (không có chiều).`);
       return;
     }
+    const asset = assets.find((a) => a.symbol === sig.symbol);
+    if (!asset?.updatedAt || asset.dataSource === 'OFFLINE' || Date.now() - asset.updatedAt > 15 * 60_000) {
+      showToast('Chưa có giá đủ mới để kiểm tra RR và FOMO.');
+      return;
+    }
+    const fill = asset.price;
+    const gate = entryGate(sig, fill);
+    if (!gate.valid) {
+      showToast('SL hoặc TP1 đã sai phía so với giá hiện tại. Hãy chỉnh kế hoạch trước khi mở.');
+      return;
+    }
+    const manual = gate.reasons.length > 0;
+    if (manual && !window.confirm(`${gate.reasons.join(' · ')}. RR tại giá ${fill}: ${gate.rr.toFixed(2)}. Xác nhận mở MANUAL?`)) return;
     // Chia 3 tầng nhưng mỗi tầng tối thiểu 0.01; nếu totalLot < 0.03 thì dồn hết vào TP1
     let lot1: number, lot2: number, lot3: number;
     if (totalLot < 0.03) {
@@ -290,8 +312,8 @@ export const App: React.FC = () => {
       symbol: sig.symbol,
       type: sig.direction as 'BUY' | 'SELL',
       lot,
-      entryPrice: sig.entryPrice,
-      currentPrice: sig.entryPrice,
+      entryPrice: fill,
+      currentPrice: fill,
       sl: sig.stopLoss,
       tp,
       pnl: 0,
@@ -307,7 +329,8 @@ export const App: React.FC = () => {
       kaizenId: kz?.id,
       marketSnapshot: snap,
       openedAt: Date.now(),
-      autoClose: { ...defaultAuto },
+      manualRiskOverride: manual || undefined,
+      autoClose: { ...defaultAuto, mode: manual ? 'MANUAL' : defaultAuto.mode },
     };};
 
         const newPositions: Position[] = [
@@ -333,18 +356,14 @@ export const App: React.FC = () => {
     try {
       if (getGroupId()) {
         pushShared(newPositions.map((pos) => ({
-          ts: Date.now(), type: 'position_open', symbol: pos.symbol, direction: pos.type,
+          signalId: pos.signalId, entryTs: pos.openedAt, tier: pos.tier,
+          ts: pos.openedAt, type: 'position_open', symbol: pos.symbol, direction: pos.type,
           entry: pos.entryPrice, exit: null, lot: pos.lot,
           pnl: null, rMultiple: null, outcome: 'OPEN', note: `${pos.tier} TP:${pos.tp} SL:${pos.sl}`,
         }))).catch(() => { /* lặng lẽ */ });
       }
     } catch { /* noop */ }
     showToast(`⚡ 1-Click: Đã mở ${newPositions.length} vị thế ${sig.direction} #${sig.symbol} (TP1 50%, TP2 30%, TP3 20%)`);
-  };
-
-  const handleClosePosition = (id: string) => {
-    setPositions((prev) => prev.filter((p) => p.id !== id));
-    showToast('Đã đóng vị thế giao dịch.');
   };
 
   /**
@@ -375,6 +394,7 @@ export const App: React.FC = () => {
       : outcome === 'BE' ? pos.entryPrice
       : px;
     const entry = entryFromPosition(pos, outcome, exitPrice, digits, closeMethod, closeNote);
+    positionsRef.current = positionsRef.current.filter((p) => p.id !== id);
     setJournal((prev) => [...prev, entry]);
     // Dual-write đóng lệnh lên kho server (nấc 2)
     pushClosedPosition(id, outcome, exitPrice, closeNote);
@@ -382,7 +402,8 @@ export const App: React.FC = () => {
     try {
       if (getGroupId()) {
         pushShared([{
-          ts: Date.now(), type: 'trade', symbol: entry.symbol, direction: entry.direction,
+          signalId: entry.signalId, entryTs: entry.entryTs, tier: entry.tier,
+          ts: Date.parse(entry.closeTime), type: 'trade', symbol: entry.symbol, direction: entry.direction,
           entry: entry.entryPrice, exit: entry.exitPrice, lot: entry.lot,
           pnl: undefined, pnlUsd: entryPnlNetUsd(entry), rMultiple: entry.rMultiple, outcome: entry.outcome, note: entry.note,
         }]).catch(() => { /* lặng lẽ */ });
@@ -494,8 +515,7 @@ export const App: React.FC = () => {
       showToast('Hiện không có vị thế nào đang mở.');
       return;
     }
-    for (const p of legacyPositions) handleCloseWithOutcome(p.id, 'MANUAL');
-    setPositions([]);
+    for (const p of positionsRef.current) handleCloseWithOutcome(p.id, 'MANUAL');
     showToast('⚠️ Đã đóng toàn bộ các vị thế đang mở (Emergency Close All).');
   };
 
@@ -553,12 +573,14 @@ export const App: React.FC = () => {
               const js = journal; const ps = positionsRef.current;
               for (const j of js) entries.push({
                 ts: new Date(j.closeTime).getTime() || Date.now(), type: 'trade',
+                signalId: j.signalId, entryTs: j.entryTs, tier: j.tier,
                 symbol: j.symbol, direction: j.direction, entry: j.entryPrice, exit: j.exitPrice,
                 lot: j.lot, pnlUsd: entryPnlNetUsd(j), rMultiple: j.rMultiple, outcome: j.outcome,
                 note: `[auto] ${j.tier || ''} ${j.engineName || ''}`.trim(),
               });
               for (const pos of ps) entries.push({
                 ts: pos.openedAt || Date.now(), type: 'position_open', symbol: pos.symbol,
+                signalId: pos.signalId, entryTs: pos.openedAt, tier: pos.tier,
                 direction: pos.type, entry: pos.entryPrice, exit: null, lot: pos.lot,
                 note: `[auto] ${pos.tier} TP:${pos.tp} SL:${pos.sl}`,
               });
@@ -606,12 +628,12 @@ export const App: React.FC = () => {
           {!isMinimized && (
             <div className="max-w-6xl mx-auto">
               {activeTab === 'FLIGHT' && (
-                <FlightTab
+                <FlightTab key={signals[selectedAsset.symbol]?.id ?? selectedAsset.symbol}
                   signal={signals[selectedAsset.symbol]}
-                  asset={selectedAsset}
+                  asset={assets.find((a) => a.symbol === selectedAsset.symbol) ?? selectedAsset}
                   positions={positions.filter((p) => p.symbol === selectedAsset.symbol)}
                   onExecuteTrade={handleExecuteTrade}
-                  onClosePosition={handleClosePosition}
+                  onClosePosition={(id) => handleCloseWithOutcome(id, 'MANUAL')}
                   onMoveToBE={handleMoveToBE}
                   onCloseWithOutcome={handleCloseWithOutcome}
                   newsFilter={checkNewsFilter(selectedAsset.symbol, news)}

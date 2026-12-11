@@ -4,6 +4,7 @@ import { Radar, ArrowUpRight, ArrowDownRight, ArrowUpDown, ChevronDown, ScanSear
 import { totalScore, maxScore } from '../../lib/scoring';
 import { useDirectionScores, RESEARCH_SYMBOLS } from '../../lib/research/useDirectionScores';
 import { directionBadge } from '../../lib/research/directionScore';
+import { entryGate } from '../../lib/signalEngine';
 import { gateSignal, GateResult } from '../../lib/signalGate';
 import { KnowledgeEntry, loadKnowledge } from '../../lib/knowledge';
 import { fetchKnowledgeServer } from '../../lib/kaizenServer';
@@ -141,7 +142,11 @@ export const RadarTab: React.FC<RadarTabProps> = ({ assets, signals, snapshots, 
             const factors = sig?.scoreBreakdown || pending || [];
             const sc = sig ? totalScore(sig.scoreBreakdown) : 0;
             const scMax = sig ? maxScore(sig.scoreBreakdown) : 0;
-            const gate = gateOf(asset, sig);
+            const entry = hasSignal && sig ? entryGate(sig, asset.price) : null;
+            const knowledgeGate = gateOf(asset, sig);
+            const gate = knowledgeGate && entry?.reasons.length
+              ? { ...knowledgeGate, pass: false, blocked: true, reasons: [...knowledgeGate.reasons, ...entry.reasons] }
+              : knowledgeGate;
 
             return (
               <div
@@ -223,6 +228,9 @@ export const RadarTab: React.FC<RadarTabProps> = ({ assets, signals, snapshots, 
                       <span className="text-slate-400">Đang quét...</span>
                     )}
                     {/* Cổng RADAR — lọc nhiễu bằng kho kiến thức */}
+                    {entry && <span className="text-[10px] rounded bg-slate-800 px-2 py-1">
+                      RR TP1 {entry.rr.toFixed(2)}{entry.reasons.length > 0 && ` · ${entry.reasons.join(' · ')}`}
+                    </span>}
                     {gate && (
                       <span
                         title={gate.blocked ? gate.reasons.join(' | ') : gate.warnings.length ? gate.warnings.join(' | ') : 'Qua cổng kiểm duyệt'}

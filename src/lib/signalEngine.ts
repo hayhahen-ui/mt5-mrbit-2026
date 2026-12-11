@@ -20,6 +20,27 @@ import { currenciesForSymbol } from './symbolNews';
 
 export const WARMUP_MIN = 20;
 const MAX_HISTORY = 120;
+export const MIN_RR = 1.6;
+
+/** So sánh khoảng giá trước khi làm tròn RR để hiển thị. */
+export function entryGate(signal: Pick<Signal, 'direction' | 'entryPrice' | 'stopLoss' | 'tp1' | 'atrAtEntry'>, price: number) {
+  const side = signal.direction === 'BUY' ? 1 : -1;
+  const risk = side * (price - signal.stopLoss);
+  const reward = side * (signal.tp1 - price);
+  const valid = signal.direction !== 'FLAT' && Number.isFinite(risk) && risk > 0 && Number.isFinite(reward) && reward > 0;
+  const rr = valid ? reward / risk : 0;
+  const eps = 4 * Number.EPSILON * Math.max(Math.abs(price), Math.abs(signal.tp1), Math.abs(signal.stopLoss));
+  const plannedRisk = side * (signal.entryPrice - signal.stopLoss);
+  const plannedReward = side * (signal.tp1 - signal.entryPrice);
+  const rrTp1 = plannedRisk > 0 ? plannedReward / plannedRisk : 0;
+  const lowRR = !valid || !(plannedRisk > 0) || plannedReward + eps < MIN_RR * plannedRisk ||
+    reward + eps < MIN_RR * risk;
+  const fomo = !!signal.atrAtEntry && side * (price - signal.entryPrice) > signal.atrAtEntry * 0.5 + eps;
+  const reasons = [];
+  if (lowRR) reasons.push('RR TP1 < 1,6');
+  if (fomo) reasons.push('FOMO > 0,5×ATR');
+  return { rr, rrTp1, fomo, reasons, valid };
+}
 
 
 
@@ -112,6 +133,7 @@ export class PriceHistory {
 /* ---------- đánh giá tín hiệu ---------- */
 
 export interface EngineInput {
+  previousSignal?: Signal;
   asset: Asset;
   price: number;
   change24h: number;
@@ -235,11 +257,16 @@ export function evaluateSignal(
   const quality = score >= 80 ? 'Q5' : score >= 65 ? 'Q4' : score >= 50 ? 'Q3' : score >= 35 ? 'Q2' : 'Q1';
 
   // Giá vào/SL/TP suy từ biến động thật: risk = 1.5 × ATR-proxy
-  const riskDist = Math.max(price * (atrP / 100) * 1.5, price * 0.0005);
+  const timeframe = dataSource === 'LIVE' ? 'M15' : 'H1';
+  const prior = input.previousSignal;
+  const sameSetup = prior && prior.symbol === asset.symbol && prior.direction === direction &&
+    prior.engine === engine && prior.timeframe === timeframe && direction !== 'FLAT';
+  const entry = sameSetup ? prior.entryPrice : price;
+  const atr = sameSetup && prior.atrAtEntry ? prior.atrAtEntry : Math.max(price * atrP / 100, price * 0.0005 / 1.5);
+  const riskDist = 1.5 * atr;
   const isBuy = direction === 'BUY';
-  const entry = price;
   const sl = isBuy ? entry - riskDist : entry + riskDist;
-  const tp1 = isBuy ? entry + riskDist : entry - riskDist;
+  const tp1 = isBuy ? entry + 2.5 * atr : entry - 2.5 * atr;
   const tp2 = isBuy ? entry + riskDist * 2 : entry - riskDist * 2;
   const tp3 = isBuy ? entry + riskDist * 3 : entry - riskDist * 3;
   const pipSize = pipSizeOf(asset.symbol);
@@ -253,9 +280,10 @@ export function evaluateSignal(
   const suggestedLot = Math.max(0.01, Number((riskAmount / (slPips * pipValue)).toFixed(2)));
 
   const signal: Signal = {
-    id: `sig-${asset.symbol}-${Date.now()}`,
+    id: sameSetup ? prior.id : `sig-${asset.symbol}-${Date.now()}`,
     symbol: asset.symbol,
-    timeframe: dataSource === 'LIVE' ? 'M15' : 'H1',
+    timeframe,
+    atrAtEntry: atr,
     direction,
     engine,
     engineName: ENGINE_NAMES[engine],
@@ -280,6 +308,10 @@ export function evaluateSignal(
     verdict,
     macroAdj, macroNote, baseScore,
   };
+
+  const gate = entryGate(signal, price);
+  signal.rrTp1 = gate.rrTp1;
+  signal.fomo = gate.fomo;
 
   // Nhật ký Kaizen: ghi mọi đánh giá có hướng (chống trùng 15')
   if (logKaizen && direction !== 'FLAT') {
