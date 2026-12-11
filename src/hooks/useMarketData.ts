@@ -17,6 +17,7 @@ import { observeCandidate } from '../lib/neural/observer';
 import { recordPrices, seedCloses, HEATMAP_SYMBOLS } from '../lib/priceHistory';
 import { maybeForexSnapshot } from '../lib/forexJournal';
 import { totalScore } from '../lib/scoring';
+import { freshVerifyQuote, noteVerifyVisibility, recordVerify, verifyOnQuote } from '../lib/verifyStore';
 import { maybeRelaySignal } from '../lib/signalRelay';
 import { fetchFredSnapshotOnline, snapshotToSeries } from '../lib/research/fredStore';
 import { fetchAllFred } from '../lib/research/fred';
@@ -156,7 +157,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
   riskRef.current = riskPct;
 
   const applyQuotes = useCallback(
-    (quotes: Record<string, { price: number; change24h: number; source: DataSource; sourceName: string }>, news: NewsEvent[]) => {
+    (quotes: Record<string, Quote>, news: NewsEvent[]) => {
       const history = historyRef.current;
       const today = new Date().toISOString().slice(0, 10);
 
@@ -169,6 +170,8 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
         if (g.accept) clean[sym] = q;
       }
 
+      // Also close expired windows when the poll failed or every tick was rejected.
+      verifyOnQuote(clean);
       if (Object.keys(clean).length === 0) return;
 
       // Nhật ký dữ liệu forex: ghi lịch sử giá (heatmap) + snapshot 15 phút
@@ -249,6 +252,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
           if (signal) {
             signals[a.symbol] = signal;
             maybeRelaySignal(signal);
+            if (freshVerifyQuote(clean[a.symbol], Date.now())) recordVerify(signal);
 
             // Neural shadow: quan sát ứng viên, không can thiệp quyết định (skill §5)
             if (signal.direction !== 'FLAT') {
@@ -368,10 +372,15 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
       if (document.visibilityState === 'hidden') return;
       void tickAll();
     };
+    const visibilityChanged = () => {
+      noteVerifyVisibility(document.hidden);
+      refreshNow();
+    };
+    noteVerifyVisibility(document.hidden);
     void tickAll();
     const metalsTimer = window.setInterval(tickMetals, METALS_POLL_MS);
     const forexTimer = window.setInterval(tickForex, FOREX_POLL_MS);
-    document.addEventListener('visibilitychange', refreshNow);
+    document.addEventListener('visibilitychange', visibilityChanged);
     window.addEventListener('focus', refreshNow);
     const tdManual = async () => {
       const ok = await runTdCycle();
@@ -395,7 +404,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
       window.clearInterval(tdId);
       window.clearInterval(ghId);
       window.removeEventListener('td-refresh-now', tdManual);
-      document.removeEventListener('visibilitychange', refreshNow);
+      document.removeEventListener('visibilitychange', visibilityChanged);
       window.removeEventListener('focus', refreshNow);
     };
   }, [applyQuotes]);
