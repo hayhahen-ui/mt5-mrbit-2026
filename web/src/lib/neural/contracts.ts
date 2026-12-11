@@ -42,7 +42,7 @@ export interface FeatureSet {
 }
 
 export interface DataProvenance {
-  source: string;        // 'Kraken' | 'Gold-API' | 'ER-API' | 'SIM' | 'OFFLINE'
+  source: string;        // Gold-API, ER-API, TwelveData. Lịch sử giữ cả 'Kraken' và 'SIM'.
   asOf: string;          // RFC3339 UTC — thời điểm chốt input
   availableAt: string;   // lúc app nhận được dữ liệu
   generatedAt: string;   // lúc tạo snapshot

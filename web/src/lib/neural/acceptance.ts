@@ -73,7 +73,7 @@ export function runAcceptance(): TestResult[] {
     `status=${a02.status}, p=${a02.pNetPositive}, R=${a02.expectedNetR}, model=${a02.modelVersion}`);
 
   // T04 — snapshot bất biến trước dữ liệu mới
-  const cand04 = makeCandidate({ symbol: 'BTCUSD' });
+  const cand04 = makeCandidate({ symbol: 'XAGUSD' });
   const r04 = observeCandidate(cand04);
   const storedPrice = r04.record!.snapshot.plan.entry;
   cand04.plan.entry = 99999; // đổi dữ liệu sau cutoff
@@ -86,7 +86,7 @@ export function runAcceptance(): TestResult[] {
   clearNeuralRecords();
   const badRaw: RawFeatureInputs = { ...makeCandidate().rawFeatures, historyReady: false, rsi14: NaN };
   const fs06 = buildFeatures(badRaw);
-  const r06 = observeCandidate(makeCandidate({ symbol: 'ETHUSD', rawFeatures: badRaw }));
+  const r06 = observeCandidate(makeCandidate({ symbol: 'GBPUSD', rawFeatures: badRaw }));
   push('T06', 'Thiếu dữ liệu → insufficient_data, feature null kèm lý do',
     r06.assessment!.status === 'insufficient_data' &&
     fs06.values['rsi14'] === null && hasMissingRequired(fs06) &&

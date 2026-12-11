@@ -20,7 +20,7 @@ type SortKey = 'quality' | 'change' | 'spread';
 type CatFilter = 'ALL' | Asset['category'];
 
 const QUALITY_RANK: Record<string, number> = { Q5: 5, Q4: 4, Q3: 3, Q2: 2, Q1: 1 };
-const CATEGORIES: CatFilter[] = ['ALL', 'Forex', 'Metals', 'Crypto', 'Indices'];
+const CATEGORIES: CatFilter[] = ['ALL', 'Forex', 'Metals'];
 
 const SOURCE_META: Record<DataSource, { label: string; cls: string }> = {
   LIVE: { label: 'LIVE', cls: 'bg-emerald-950 text-emerald-400 border-emerald-800' },

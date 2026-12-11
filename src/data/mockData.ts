@@ -21,23 +21,12 @@ const SCORE_EURUSD: ScoreFactor[] = [
   { id: 'news', label: 'Lọc tin tức', points: 7, maxPoints: 10, passed: true, detail: 'Tin EUR MED 15:00 — ngoài cửa sổ vào lệnh' },
 ];
 
-const SCORE_BTCUSD: ScoreFactor[] = [
-  { id: 'cau_truc', label: 'Cấu trúc BOS/CHoCH', points: 19, maxPoints: 20, passed: true, detail: 'Quét đáy phiên Á + BOS tăng H4 rõ ràng' },
-  { id: 'ob_fvg', label: 'Order Block / FVG', points: 18, maxPoints: 20, passed: true, detail: 'Phản ứng mạnh tại Demand OB H4' },
-  { id: 'nen', label: 'Nến xác nhận', points: 13, maxPoints: 15, passed: true, detail: 'Nến nhấn chìm tăng trên H1' },
-  { id: 'phien', label: 'Phiên giao dịch', points: 9, maxPoints: 10, passed: true, detail: 'Phiên Mỹ mở cửa, biến động thuận lợi' },
-  { id: 'rr', label: 'Tỉ lệ RR', points: 13, maxPoints: 15, passed: true, detail: 'RR tới TP1 = 1.5, TP2 = 3.25' },
-  { id: 'spread', label: 'Spread trong ngưỡng', points: 8, maxPoints: 10, passed: true, detail: 'Spread 12.0 trong ngưỡng crypto' },
-  { id: 'news', label: 'Lọc tin tức', points: 8, maxPoints: 10, passed: true, detail: 'Không có tin HIGH trong cửa sổ tin' },
-];
-
 export const INITIAL_ASSETS: Asset[] = [
   { symbol: 'XAUUSD', name: 'Gold / US Dollar', category: 'Metals', price: 2652.40, change24h: 1.25, spread: 1.4, trendH1: 'BULL', signalDir: 'BUY', quality: 'Q5', digits: 2 },
+  { symbol: 'XAGUSD', name: 'Silver / US Dollar', category: 'Metals', price: 42.980, change24h: 0, spread: 2.1, trendH1: 'FLAT', signalDir: 'FLAT', quality: 'Q2', digits: 3 },
   { symbol: 'EURUSD', name: 'Euro / US Dollar', category: 'Forex', price: 1.0845, change24h: -0.32, spread: 0.8, trendH1: 'BEAR', signalDir: 'SELL', quality: 'Q4', digits: 5 },
   { symbol: 'GBPUSD', name: 'Great Britain Pound', category: 'Forex', price: 1.2982, change24h: 0.45, spread: 1.1, trendH1: 'BULL', signalDir: 'BUY', quality: 'Q4', digits: 5 },
   { symbol: 'USDJPY', name: 'US Dollar / Yen', category: 'Forex', price: 152.65, change24h: 0.80, spread: 1.0, trendH1: 'BULL', signalDir: 'FLAT', quality: 'Q3', digits: 3 },
-  { symbol: 'BTCUSD', name: 'Bitcoin / US Dollar', category: 'Crypto', price: 67450.00, change24h: 3.80, spread: 12.0, trendH1: 'BULL', signalDir: 'BUY', quality: 'Q5', digits: 2 },
-  { symbol: 'ETHUSD', name: 'Ethereum / US Dollar', category: 'Crypto', price: 2680.50, change24h: 2.10, spread: 2.5, trendH1: 'BULL', signalDir: 'FLAT', quality: 'Q3', digits: 2 },
   { symbol: 'AUDUSD', name: 'Aussie / US Dollar', category: 'Forex', price: 0.6580, change24h: -0.15, spread: 0.9, trendH1: 'FLAT', signalDir: 'FLAT', quality: 'Q2', digits: 5 },
   { symbol: 'NZDUSD', name: 'Kiwi / US Dollar', category: 'Forex', price: 0.5980, change24h: 0.10, spread: 1.0, trendH1: 'FLAT', signalDir: 'FLAT', quality: 'Q2', digits: 5 },
   { symbol: 'USDCAD', name: 'US Dollar / Canadian', category: 'Forex', price: 1.3850, change24h: 0.20, spread: 1.2, trendH1: 'FLAT', signalDir: 'FLAT', quality: 'Q2', digits: 5 },
@@ -45,8 +34,10 @@ export const INITIAL_ASSETS: Asset[] = [
   { symbol: 'EURJPY', name: 'Euro / Yen', category: 'Forex', price: 171.50, change24h: 0.30, spread: 1.3, trendH1: 'FLAT', signalDir: 'FLAT', quality: 'Q2', digits: 3 },
   { symbol: 'GBPJPY', name: 'Pound / Yen', category: 'Forex', price: 199.80, change24h: 0.40, spread: 1.5, trendH1: 'FLAT', signalDir: 'FLAT', quality: 'Q2', digits: 3 },
   { symbol: 'EURGBP', name: 'Euro / Pound', category: 'Forex', price: 0.8450, change24h: -0.05, spread: 0.9, trendH1: 'FLAT', signalDir: 'FLAT', quality: 'Q2', digits: 5 },
-  { symbol: 'US30', name: 'Dow Jones Industrial', category: 'Indices', price: 42800.00, change24h: 0.65, spread: 3.0, trendH1: 'BULL', signalDir: 'BUY', quality: 'Q4', digits: 1 }
 ];
+
+const tradableSymbols = new Set(INITIAL_ASSETS.map((asset) => asset.symbol));
+export const isTradableSymbol = (symbol: string): boolean => tradableSymbols.has(symbol);
 
 export const INITIAL_SIGNALS: Record<string, Signal> = {
   XAUUSD: {
@@ -97,29 +88,12 @@ export const INITIAL_SIGNALS: Record<string, Signal> = {
     scoreBreakdown: SCORE_EURUSD,
     verdict: 'TRUNG_BINH'
   },
-  BTCUSD: {
-    id: 'sig-btc-1',
-    symbol: 'BTCUSD',
-    timeframe: 'H1',
-    direction: 'BUY',
-    engine: 'SMC',
-    engineName: 'SMC ICT Alpha',
-    entryPrice: 67200.00,
-    stopLoss: 66400.00,
-    tp1: 68400.00,
-    tp2: 69800.00,
-    tp3: 72000.00,
-    quality: 'Q5',
-    pipsSL: 800.0,
-    pipsTP1: 1200.0,
-    pipsTP2: 2600.0,
-    pipsTP3: 4800.0,
-    suggestedLot: 0.15,
-    rationale: 'Liquidity Sweep: Quét đáy phiên Á + Phản ứng Order Block tăng trưởng H4',
-    isHeadsUp: false,
-    timestamp: '42 phút trước',
-    scoreBreakdown: SCORE_BTCUSD,
-    verdict: 'MANH'
+  XAGUSD: {
+    id: 'sig-xag-seed', symbol: 'XAGUSD', timeframe: 'M15', direction: 'FLAT',
+    engine: 'SMC', engineName: 'SMC ICT Alpha', entryPrice: 42.980,
+    stopLoss: 0, tp1: 0, tp2: 0, tp3: 0, quality: 'Q2',
+    pipsSL: 0, pipsTP1: 0, pipsTP2: 0, pipsTP3: 0, suggestedLot: 0,
+    rationale: 'Chờ dữ liệu bạc từ Gold-API', isHeadsUp: false, timestamp: 'Chưa có báo giá',
   }
 };
 

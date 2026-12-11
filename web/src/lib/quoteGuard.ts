@@ -12,8 +12,6 @@
 const MAX_JUMP: Record<string, number> = {
   Forex: 0.02,   // 2%
   Metals: 0.02,  // 2%
-  Indices: 0.03, // 3%
-  Crypto: 0.06, // 6%
 };
 /** Số poll liên tiếp đồng thuận để chấp nhận gap thật */
 const CONFIRM_NEEDED = 3;
@@ -21,9 +19,7 @@ const CONFIRM_NEEDED = 3;
 const CONFIRM_TOL = 0.005;
 
 function categoryOf(symbol: string): string {
-  if (symbol === 'XAUUSD') return 'Metals';
-  if (symbol === 'BTCUSD' || symbol === 'ETHUSD') return 'Crypto';
-  if (symbol === 'US30') return 'Indices';
+  if (symbol === 'XAUUSD' || symbol === 'XAGUSD') return 'Metals';
   return 'Forex';
 }
 

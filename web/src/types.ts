@@ -89,7 +89,7 @@ export interface Quote {
   price: number;
   change24h: number;
   source: DataSource;
-  sourceName: string;    // 'Gold-API', 'Kraken', 'ER-API', 'Mô phỏng'
+  sourceName: string;    // 'Gold-API', 'ER-API', 'TwelveData' (bản ghi cũ giữ tên nguồn gốc)
   updatedAt: number;     // epoch ms
 }
 
@@ -190,7 +190,7 @@ export interface Signal {
 export interface Asset {
   symbol: string;
   name: string;
-  category: 'Forex' | 'Metals' | 'Crypto' | 'Indices';
+  category: 'Forex' | 'Metals';
   price: number;
   change24h: number;
   spread: number;
