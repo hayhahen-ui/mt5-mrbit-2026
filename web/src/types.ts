@@ -7,8 +7,8 @@ export type SignalVerdict = 'MANH' | 'TRUNG_BINH' | 'YEU' | 'BO_QUA';
 
 /** Chi tiết chấm điểm từng yếu tố — minh bạch như Trade.2026 */
 export interface ScoreFactor {
-  id: string;          // 'cau_truc' | 'nen' | 'ob_fvg' | 'phien' | 'rr' | 'spread' | 'news'
-  label: string;       // 'Cấu trúc BOS/CHoCH'
+  id: string;          // 'xu_huong' | 'dong_luong' | 'phien'
+  label: string;       // 'Xu hướng EMA20'
   points: number;      // điểm đạt được
   maxPoints: number;   // điểm tối đa của yếu tố
   passed: boolean;
@@ -79,7 +79,7 @@ export interface MarketSnapshot {
   newsNear: string[];    // tin HIGH trong ±60' (tiêu đề ngắn)
   dataSource: DataSource;
   warmup: string;        // vd '20/20' — số mẫu đã thu thập
-  pendingFactors?: ScoreFactor[]; // 7 tiêu chí tạm tính khi đang warmup (chưa đủ 20 mẫu)
+  pendingFactors?: ScoreFactor[]; // 3 yếu tố tạm tính khi đang warmup (chưa đủ 20 mẫu)
 }
 
 /** Nguồn dữ liệu của một báo giá */

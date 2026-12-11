@@ -1,25 +1,4 @@
-import { Asset, Signal, MarketContextState, AccountState, NewsEvent, ScoreFactor } from '../types';
-
-/** Thang chấm điểm minh bạch 100đ — 7 yếu tố (đồng bộ chuẩn Trade.2026) */
-const SCORE_XAUUSD: ScoreFactor[] = [
-  { id: 'cau_truc', label: 'Cấu trúc BOS/CHoCH', points: 18, maxPoints: 20, passed: true, detail: 'Phá vỡ đỉnh phụ + đóng nến trên BOS' },
-  { id: 'ob_fvg', label: 'Order Block / FVG', points: 17, maxPoints: 20, passed: true, detail: 'Retest FVG tăng + phản ứng Demand OB' },
-  { id: 'nen', label: 'Nến xác nhận', points: 13, maxPoints: 15, passed: true, detail: 'Pinbar tăng đuôi dài tại vùng cầu' },
-  { id: 'phien', label: 'Phiên giao dịch', points: 8, maxPoints: 10, passed: true, detail: 'Phiên London mở cửa, thanh khoản cao' },
-  { id: 'rr', label: 'Tỉ lệ RR', points: 13, maxPoints: 15, passed: true, detail: 'RR tới TP1 = 1.0, TP2 = 2.06' },
-  { id: 'spread', label: 'Spread trong ngưỡng', points: 8, maxPoints: 10, passed: true, detail: 'Spread 1.4 pips < ngưỡng 2.0' },
-  { id: 'news', label: 'Lọc tin tức', points: 8, maxPoints: 10, passed: true, detail: 'Không có tin HIGH trong cửa sổ tin' },
-];
-
-const SCORE_EURUSD: ScoreFactor[] = [
-  { id: 'cau_truc', label: 'Cấu trúc BOS/CHoCH', points: 15, maxPoints: 20, passed: true, detail: 'Phá vỡ đáy phụ, cấu trúc giảm xác nhận' },
-  { id: 'ob_fvg', label: 'Order Block / FVG', points: 14, maxPoints: 20, passed: true, detail: 'Giá hồi về vùng cung, chưa chạm OB mạnh' },
-  { id: 'nen', label: 'Nến xác nhận', points: 11, maxPoints: 15, passed: true, detail: 'Nến từ chối tăng thân trung bình' },
-  { id: 'phien', label: 'Phiên giao dịch', points: 7, maxPoints: 10, passed: true, detail: 'Cuối phiên London, thanh khoản vừa' },
-  { id: 'rr', label: 'Tỉ lệ RR', points: 11, maxPoints: 15, passed: true, detail: 'RR tới TP1 = 1.0, TP2 = 2.0' },
-  { id: 'spread', label: 'Spread trong ngưỡng', points: 7, maxPoints: 10, passed: true, detail: 'Spread 0.8 pips < ngưỡng 2.0' },
-  { id: 'news', label: 'Lọc tin tức', points: 7, maxPoints: 10, passed: true, detail: 'Tin EUR MED 15:00 — ngoài cửa sổ vào lệnh' },
-];
+import { Asset, MarketContextState, AccountState, NewsEvent } from '../types';
 
 export const INITIAL_ASSETS: Asset[] = [
   { symbol: 'XAUUSD', name: 'Gold / US Dollar', category: 'Metals', price: 2652.40, change24h: 1.25, spread: 1.4, trendH1: 'BULL', signalDir: 'BUY', quality: 'Q5', digits: 2 },
@@ -38,64 +17,6 @@ export const INITIAL_ASSETS: Asset[] = [
 
 const tradableSymbols = new Set(INITIAL_ASSETS.map((asset) => asset.symbol));
 export const isTradableSymbol = (symbol: string): boolean => tradableSymbols.has(symbol);
-
-export const INITIAL_SIGNALS: Record<string, Signal> = {
-  XAUUSD: {
-    id: 'sig-xau-1',
-    symbol: 'XAUUSD',
-    timeframe: 'M15',
-    direction: 'BUY',
-    engine: 'SMC',
-    engineName: 'SMC ICT Alpha',
-    entryPrice: 2650.50,
-    stopLoss: 2642.00,
-    tp1: 2659.00,
-    tp2: 2668.00,
-    tp3: 2682.00,
-    quality: 'Q5',
-    pipsSL: 85.0,
-    pipsTP1: 85.0,
-    pipsTP2: 175.0,
-    pipsTP3: 315.0,
-    suggestedLot: 0.50,
-    rationale: 'SMC Mitigation: FVG Retest + Bullish Pinbar + Phá vỡ cấu trúc đỉnh phụ (BOS)',
-    isHeadsUp: false,
-    timestamp: 'Vừa kích hoạt',
-    scoreBreakdown: SCORE_XAUUSD,
-    verdict: 'MANH'
-  },
-  EURUSD: {
-    id: 'sig-eur-1',
-    symbol: 'EURUSD',
-    timeframe: 'M15',
-    direction: 'SELL',
-    engine: 'TREND',
-    engineName: 'Trend Ribbon Pro',
-    entryPrice: 1.0850,
-    stopLoss: 1.0880,
-    tp1: 1.0820,
-    tp2: 1.0790,
-    tp3: 1.0740,
-    quality: 'Q4',
-    pipsSL: 30.0,
-    pipsTP1: 30.0,
-    pipsTP2: 60.0,
-    pipsTP3: 110.0,
-    suggestedLot: 1.20,
-    rationale: 'Trend Pullback: Giá hồi về dải EMA Ribbon 21-50 và đóng nến từ chối giảm',
-    isHeadsUp: false,
-    timestamp: '15 phút trước',
-    scoreBreakdown: SCORE_EURUSD,
-    verdict: 'TRUNG_BINH'
-  },
-  XAGUSD: {
-    id: 'sig-xag-seed', symbol: 'XAGUSD', timeframe: 'M15', direction: 'FLAT',
-    engine: 'SMC', engineName: 'SMC ICT Alpha', entryPrice: 42.980,
-    stopLoss: 0, tp1: 0, tp2: 0, tp3: 0, quality: 'Q2',
-    pipsSL: 0, pipsTP1: 0, pipsTP2: 0, pipsTP3: 0, suggestedLot: 0,
-    rationale: 'Chờ dữ liệu bạc từ Gold-API', isHeadsUp: false, timestamp: 'Chưa có báo giá',
-  }
-};
 
 export const INITIAL_MARKET_CONTEXT: MarketContextState = {
   trendM15: 'BULL',
