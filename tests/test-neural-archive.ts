@@ -2,16 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash, webcrypto } from 'node:crypto';
 import 'fake-indexeddb/auto';
-import { db, idbClear, idbCount, idbPut, request, transaction } from './src/lib/idb.ts';
-import { neuralCapacity, invalidateColdCount, loadNeuralRecordsAll } from './src/lib/neural/repository.ts';
-import { Md5, blobMd5 } from './src/lib/archive/md5.ts';
-import { pack, batchSize, mergeManifest, verifyBytes, SUMMARY_KEY } from './src/lib/archive/model.ts';
-import type { Job, Row, Summary } from './src/lib/archive/model.ts';
-import { archiveGet, checkpoint, deleteVerified, epoch, oldestKeys, readRows, restoreRows } from './src/lib/archive/store.ts';
-import { decode } from './src/lib/archive/restore.ts';
-import { connect, config, saveConfig, connected, disconnect } from './src/lib/archive/auth.ts';
-import { CHUNK, resumable, catalog } from './src/lib/archive/drive.ts';
-import { freeze, upload, activity } from './src/lib/archive/controller.ts';
+import { db, idbClear, idbCount, idbPut, request, transaction } from '../src/lib/idb.ts';
+import { neuralCapacity, invalidateColdCount, loadNeuralRecordsAll } from '../src/lib/neural/repository.ts';
+import { Md5, blobMd5 } from '../src/lib/archive/md5.ts';
+import { pack, batchSize, mergeManifest, verifyBytes, SUMMARY_KEY } from '../src/lib/archive/model.ts';
+import type { Job, Row, Summary } from '../src/lib/archive/model.ts';
+import { archiveGet, checkpoint, deleteVerified, epoch, oldestKeys, readRows, restoreRows } from '../src/lib/archive/store.ts';
+import { decode } from '../src/lib/archive/restore.ts';
+import { connect, config, saveConfig, connected, disconnect } from '../src/lib/archive/auth.ts';
+import { CHUNK, resumable, catalog } from '../src/lib/archive/drive.ts';
+import { freeze, upload, activity } from '../src/lib/archive/controller.ts';
 
 const storage = new Map<string,string>();
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {

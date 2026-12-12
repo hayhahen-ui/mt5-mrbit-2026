@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as pause } from 'node:timers/promises';
-import { pushUpdatedPosition, pushClosedPosition, retryPendingPositions } from './src/lib/serverSync.ts';
+import { pushUpdatedPosition, pushClosedPosition, retryPendingPositions } from '../src/lib/serverSync.ts';
 
 function storage(t: TestContext) {
   const old = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -63,7 +63,7 @@ test('Mất mạng rồi tải lại module: giữ SL, autoClose và đúng mộ
   assert.equal(queued(), 4);
   online = true;
   // Cache module mới mô phỏng F5, cùng kho localStorage.
-  const fresh = await import('./web/src/lib/serverSync.ts');
+  const fresh = await import('../web/src/lib/serverSync.ts');
   await fresh.retryPendingPositions();
   assert.equal(queued(), 0);
   assert.deepEqual(delivered.map(x => x.url.split('/').at(-1)), ['position-update', 'position-close']);
@@ -98,8 +98,8 @@ test('Sau 503, hết thời gian chờ thì kiểm tra lại; chỉ ACK hợp l�
 });
 
 test('Server nhận lại cùng thao tác: mỗi lần sửa/đóng chỉ ghi log một lần', async (t) => {
-  const { default: update } = await import('./api-server/handlers/position-update.js');
-  const { default: close } = await import('./api-server/handlers/position-close.js');
+  const { default: update } = await import('../api-server/handlers/position-update.js');
+  const { default: close } = await import('../api-server/handlers/position-close.js');
   for (const k of ['SUPABASE_URL', 'SUPABASE_SERVICE_KEY']) {
     const old = process.env[k]; process.env[k] = k === 'SUPABASE_URL' ? 'https://example.invalid' : 'fixture';
     t.after(() => { if (old === undefined) delete process.env[k]; else process.env[k] = old; });

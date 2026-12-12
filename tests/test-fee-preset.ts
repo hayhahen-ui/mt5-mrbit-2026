@@ -3,10 +3,10 @@ import { beforeEach, test } from 'node:test';
 import {
   entryPnlNetUsd, entryPnlUsd, feeRoundTripUsd, livePnlNetUsd, loadFeePreset, nightsHeld,
   realizedPnlNetUsd, saveFeePreset,
-} from './src/lib/account.ts';
-import { entryFromPosition, loadJournal, saveJournal } from './src/lib/journal.ts';
-import { DEFAULT_AUTO_CLOSE } from './src/lib/positions.ts';
-import type { JournalEntry, Position } from './src/types.ts';
+} from '../src/lib/account.ts';
+import { entryFromPosition, loadJournal, saveJournal } from '../src/lib/journal.ts';
+import { DEFAULT_AUTO_CLOSE } from '../src/lib/positions.ts';
+import type { JournalEntry, Position } from '../src/types.ts';
 
 beforeEach(() => {
   const values = new Map<string, string>();

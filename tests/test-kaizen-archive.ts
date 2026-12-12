@@ -2,16 +2,16 @@ import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import { createHash, webcrypto } from 'node:crypto';
 import 'fake-indexeddb/auto';
-import { db, idbClear, idbCount, idbGetAll, idbPut, request, transaction } from './src/lib/idb.ts';
-import { KAIZEN_KEY } from './src/lib/kaizen.ts';
-import { POSITIONS_KEY, savePositions } from './src/lib/positions.ts';
-import { bearer, config, connect, folderReady, forgetToken, saveConfig, setConfirmedFolder } from './src/lib/archive/auth.ts';
-import { SUMMARY_KEY, verifyBytes, mergeManifest } from './src/lib/archive/model.ts';
-import { archiveGet, checkpoint, epoch } from './src/lib/archive/store.ts';
+import { db, idbClear, idbCount, idbGetAll, idbPut, request, transaction } from '../src/lib/idb.ts';
+import { KAIZEN_KEY } from '../src/lib/kaizen.ts';
+import { POSITIONS_KEY, savePositions } from '../src/lib/positions.ts';
+import { bearer, config, connect, folderReady, forgetToken, saveConfig, setConfirmedFolder } from '../src/lib/archive/auth.ts';
+import { SUMMARY_KEY, verifyBytes, mergeManifest } from '../src/lib/archive/model.ts';
+import { archiveGet, checkpoint, epoch } from '../src/lib/archive/store.ts';
 import {
   KAIZEN_BATCH, KAIZEN_SUMMARY_KEY, KAIZEN_WARN, currentKaizenJob, freezeKaizen, kaizenSummaries,
   listKaizenArchives, packKaizen, prepareKaizenFolder, protection, restoreKaizen, uploadKaizen,
-} from './src/lib/kaizenArchive.ts';
+} from '../src/lib/kaizenArchive.ts';
 
 const storage = new Map<string,string>();
 let full = '';

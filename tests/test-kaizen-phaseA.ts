@@ -1,9 +1,10 @@
-// test-kaizen-phaseA.ts — test logic Phase A (kaizenEngine + knowledge). Chạy: node test-kaizen-phaseA.ts
-import { generateFindings, KAIZEN_MIN_TRADES } from './src/lib/kaizenEngine.ts';
+// test-kaizen-phaseA.ts — test logic Phase A (kaizenEngine + knowledge).
+// Chạy từ gốc repo bằng node --loader ./ts-resolve-loader.mjs tests/test-kaizen-phaseA.ts
+import { generateFindings, KAIZEN_MIN_TRADES } from '../src/lib/kaizenEngine.ts';
 import {
   evalCondition, entryMatches, matchRules, promoteFinding,
-} from './src/lib/knowledge.ts';
-import type { EngineInput } from './src/lib/kaizenEngine.ts';
+} from '../src/lib/knowledge.ts';
+import type { EngineInput } from '../src/lib/kaizenEngine.ts';
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean) => {

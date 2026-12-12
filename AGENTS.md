@@ -27,15 +27,20 @@
 - Dual-write: local là chính cho lệnh browser, server là mirror + là chính cho lệnh agent; đóng/sửa được xếp hàng localStorage theo id và gửi lại khi server sẵn sàng, browser không đọc lại vị thế từ server.
 - **API phụ** (Vercel `mt5-mrbit-2026-web`): fred, twelvedata proxy,
   ff-calendar, ai-proxy (13 provider), gold-flows, myfxbook-outlook.
-- **MQL5 EA** (`NexusPilot/`, ~2.927 dòng): 3 engine SMC/Trend/MeanRev,
+- **MQL5 EA** trong `NexusPilot/` có 3.163 dòng MQL5 tính cả thư viện và chỉ báo.
+  EA dùng 3 engine SMC/Trend/MeanRev,
   RiskManager risk 1%/lệnh, max daily loss 4%, chia 3 lệnh TP1 50/TP2 30/TP3 20
   + auto BE. EA chạy riêng trong terminal, không nối cockpit.
 
 ## Dòng dữ liệu
 
-- Giá: Gold-API → XAUUSD (poll 20s, không key; XAGUSD thêm Wave B cùng nguồn); ER-API → forex tỷ giá
-  ngày; TwelveData nến 5m override forex (key localStorage user, free 800
-  credit/ngày, chu kỳ 30' ≈ 480–530 credit/ngày — không tăng nhịp fetch tùy tiện).
+- **Giá** từ Gold-API cho XAUUSD và XAGUSD, poll 20 giây. Forex dùng tỷ giá ngày
+  ER-API và ưu tiên TwelveData cho 9 cặp có nguồn trực tiếp. Từ Wave 1.4, EURGBP
+  lấy giá đóng EURUSD chia cho giá đóng GBPUSD ở nến M5 chung mới nhất trong cache,
+  làm tròn 5 chữ số thập phân. Quote LIVE nhận cả nến đang hình thành, M5 shadow
+  chỉ dùng nến đã đóng. Nếu thiếu mốc chung, giá lỗi hoặc quá 35 phút từ thời điểm
+  đóng nến thì dùng ER-API DAILY. EURGBP không tốn thêm credit. Giữ chu kỳ TwelveData
+  30 phút (key trong localStorage, gói miễn phí 800 credit/ngày, dùng khoảng 480–530).
 - Masterdata: GitHub nhánh `data` (`forex/YYYY-MM-DD.jsonl`, snapshot 15').
   **KHÔNG merge nhánh `data` vào `main`** (PR từ `data` thì Close, không merge,
   không xóa nhánh `data`) — app đọc thẳng nhánh `data`; merge chỉ làm bẩn
@@ -49,6 +54,12 @@
   Folder Drive là sổ cái, manifest theo thiết bị. HELP khôi phục từng đợt, dedup ID.
   Phân tích/train dùng loader nhận biết archive `loadNeuralRecordsAll` với phạm vi local
   hoặc stream `archivedRows` của đợt đã chọn. Không gọi trực tiếp `idbGetAll('neural')`.
+- Kaizen giữ 300 bản nóng. Từ Wave 1.3, CTX/HELP cho đóng gói thủ công tối đa
+  10.000 bản lạnh IndexedDB mỗi đợt lên Google Drive, thư mục `NexusPilot-Kaizen`.
+  Mốc 15.000 chỉ cảnh báo. Bỏ qua ID nóng và các bản chưa có `outcome` mà vị thế mở
+  còn tham chiếu. Chỉ dọn bản vẫn đủ điều kiện và khớp hash sau khi xác minh kích thước,
+  MD5, manifest và checkpoint riêng trong `kaizenArchive`. Khôi phục theo ID,
+  không ghi đè bản nóng hoặc bản lạnh đã có.
 - Loss-safe tuyệt đối: kho đầy → dừng ghi + báo user, KHÔNG tự xóa dữ liệu
   chưa xác minh backup. `MAX_SNAPS=672` là trần journal local.
 
@@ -60,6 +71,9 @@
 - SL 1,5×ATR-proxy, TP1 2,5×ATR-proxy, TP2/TP3 2R/3R. RR tối thiểu 1,6.
   Giá chạy quá 0,5×ATR từ giá vào gốc theo hướng tín hiệu thì bật FOMO.
   Cockpit yêu cầu xác nhận riêng để mở MANUAL khi vướng cổng. Risk mặc định 1%/lệnh.
+  Từ Wave 1.1, `signalEngine.ts` và `LeftDock.tsx` cùng tính lot gợi ý bằng
+  `usdPerPipPerLot(symbol, price)` trong `account.ts`. XAUUSD dùng 10 USD/pip/lot,
+  các cặp JPY dùng giá hiện tại.
 - C1 (RSI) tách ra chờ quyết định riêng. Giữ quyết định chấm điểm ngày 16/10.
 - **P&L: ngưỡng cắt $ so với GROSS, sổ/Balance ghi NET** (Wave 1 live
   11/12/2026, PR #12, bài học A1 Trade.2026). Tài khoản Vantage của user là
@@ -67,6 +81,11 @@
   Hằng số phí một chỗ duy nhất: `FEE_MODELS` trong `account.ts`
   (Standard: XAU spread $0.41/oz; Raw: $0.16/oz + $6/lot; XAG $0.021/oz ×
   5.000 oz, commission 0; swap XAU long −$12/lot/đêm ước lượng).
+  Từ Wave 1.2, khi đóng vị thế, `JournalEntry.feeSnapshot` lưu preset, phí,
+  swap, số đêm và thời điểm chụp. Gọi `feeRoundTripUsd(symbol, lot, preset)`
+  không truyền `price` để giữ quy ước JPY 6,3 USD/pip/lot của sổ. Đổi preset
+  chỉ ảnh hưởng vị thế mở và bản ghi thiếu snapshot hợp lệ. Bản đã chụp phí
+  giữ nguyên P&L net, không cộng swap lần nữa.
 - Kaizen/NN chỉ shadow + đề xuất; không tự đổi gate/ngưỡng/luật.
   Phase B train chỉ khi dataset ≥100 mẫu sạch (dedup trước), cổng deploy
   AUC > 0,55 và profit factor > 1,2, chia 60/20/20 + purge 15'.
@@ -77,8 +96,8 @@ Mỗi wave cập nhật [EVIDENCE.md](EVIDENCE.md) với commit, kết quả tes
 
 0. **Relay 3 bên (user chốt 11/12/2026, áp cho MT5 như Trade.2026):**
    Muse soạn brief/spec → **ML AI Code soi spec** (Opus 5.5R Unlimited,
-   Thinking High) → **GPT code** trong workspace ChatGPT (GPT-6.2 Astra,
-   mức Cao), chỉ trả unified diff, không tự push/merge → **Muse kiểm
+   Thinking High) → **GPT Astra 6.3 chuyên sâu** viết code trong workspace
+   ChatGPT, chỉ trả unified diff, không tự push/merge → **Muse kiểm
    chứng** trên clone sạch (git apply --check + test thật + đối chiếu SHA)
    → Muse push nhánh → user merge web UI → Manual Deploy → kiểm chứng live.
 
@@ -93,8 +112,14 @@ Mỗi wave cập nhật [EVIDENCE.md](EVIDENCE.md) với commit, kết quả tes
    auto-deploy đang TẮT** — merge xong phải bấm Manual Deploy → Deploy
    latest commit (hoặc bật Auto-Deploy trong Settings). Kiểm chứng live
    bằng bundle hash + chuỗi đặc trưng, không tin dashboard.
-5. Test: `node --loader ./ts-resolve-loader.mjs test-*.ts` (cần package
-   `typescript`); build: `cd web && npm install && npm run build`.
+5. Chạy từng file test từ gốc repo sau khi cài phụ thuộc bằng `npm install`.
+   Loader chuyển mã, không kiểm tra kiểu của test.
+
+   ```sh
+   for f in tests/test-*.ts; do node --loader ./ts-resolve-loader.mjs "$f" || exit 1; done
+   ```
+
+   Build web bằng `cd web && npm install && npm run build`.
 6. Không nhận key/token/mật khẩu qua chat; key nằm localStorage/Secure Vault.
    Không dán secret vào workspace nhóm (Dot/Hyperagent chỉ nhận tài liệu công khai).
 

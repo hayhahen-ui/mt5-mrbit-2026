@@ -1,11 +1,11 @@
 // test-pnl-net.ts — Wave 1 kaizen 11/12/2026: tách P&L gross/net + sàn ngưỡng cắt.
 // Bài học A1 Trade.2026: ngưỡng $ so với GROSS, sổ ghi NET, ngưỡng hiệu dụng
 // không nhỏ hơn 2× chi phí khứ hồi (lệnh không được chết vì phí).
-// Chạy: node --loader ./ts-resolve-loader.mjs test-pnl-net.ts
+// Chạy từ gốc repo bằng node --loader ./ts-resolve-loader.mjs tests/test-pnl-net.ts
 import {
   livePnlUsd, livePnlNetUsd, entryPnlUsd, entryPnlNetUsd,
   feeRoundTripUsd, swapUsd, nightsHeld, usdCutFloor, realizedPnlNetUsd,
-} from './src/lib/account.ts';
+} from '../src/lib/account.ts';
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, extra?: unknown) => {
