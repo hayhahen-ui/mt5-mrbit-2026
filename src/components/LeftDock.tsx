@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { AccountState, MarketContextState, Asset } from '../types';
 import { ShieldCheck, ShieldAlert, Clock, Calculator, Send, AlertTriangle, X, Wallet } from 'lucide-react';
-import { evalSessions } from '../lib/sessions';
+import { evalSessions, fmtDur, MARKET_NOTE } from '../lib/sessions';
 import { CAPITAL_PRESETS, fmtUsd, usdPerPipPerLot } from '../lib/account';
 
 interface LeftDockProps {
@@ -47,7 +47,7 @@ export const LeftDock: React.FC<LeftDockProps> = ({
       {/* Dock Title */}
       <div className="flex items-center justify-between pb-2 border-b border-[#1e2b48]">
         <div className="flex items-center gap-2">
-          <span className="text-sky-400 font-bold text-sm">⚡ NEXUS DOCK</span>
+          <span className="text-sky-400 font-bold text-sm">⚡ MRBIT-FOREX</span>
           <span className="text-[10px] text-slate-400 font-mono">Phím K</span>
         </div>
         <button
@@ -167,7 +167,7 @@ export const LeftDock: React.FC<LeftDockProps> = ({
             <Clock size={13} />
             PHIÊN GIAO DỊCH
           </span>
-          <span className="text-[10px] font-mono text-sky-400">giờ sàn thật</span>
+          <span className="text-[10px] font-mono text-sky-400" title={MARKET_NOTE}>giờ VN · +1 hôm sau</span>
         </div>
 
         <div className="grid grid-cols-2 gap-2 text-xs font-mono">
@@ -182,6 +182,7 @@ export const LeftDock: React.FC<LeftDockProps> = ({
               title={`${s.label} ${s.time} — ${s.nextLabel} ${Math.floor(s.minsToNext / 60)}h${String(Math.floor(s.minsToNext % 60)).padStart(2, '0')}p`}
             >
               {s.label.toUpperCase()} {s.isOpen ? '●' : '○'}
+              <span className="block text-[10px] mt-0.5">{s.hoursVN}</span>
             </div>
           ))}
         </div>

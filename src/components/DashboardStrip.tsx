@@ -6,6 +6,7 @@ import { countNeuralRecords } from '../lib/neural/repository';
 import { DataSourcesPanel } from './DataSourcesPanel';
 
 interface DashboardStripProps {
+  marketOpen: boolean;
   assets: Asset[];
   signals: Record<string, Signal>;
   journal: JournalEntry[];
@@ -16,7 +17,7 @@ interface DashboardStripProps {
 const QUALITY_RANK: Record<string, number> = { Q5: 5, Q4: 4, Q3: 3, Q2: 2, Q1: 1 };
 
 /** Dải dashboard tổng quan — cái nhìn 5 giây cho người dùng */
-export const DashboardStrip: React.FC<DashboardStripProps> = ({ assets, signals, journal, onGoRadar, onGoLog }) => {
+export const DashboardStrip: React.FC<DashboardStripProps> = ({ marketOpen, assets, signals, journal, onGoRadar, onGoLog }) => {
   const feedOk = assets.filter((a) => a.dataSource === 'LIVE' || a.dataSource === 'DAILY').length;
   const activeSigs = Object.values(signals).filter((s) => s.direction !== 'FLAT');
   const best = activeSigs.sort((a, b) => (QUALITY_RANK[b.quality] || 0) - (QUALITY_RANK[a.quality] || 0))[0];
@@ -43,9 +44,10 @@ export const DashboardStrip: React.FC<DashboardStripProps> = ({ assets, signals,
     },
     {
       icon: <Zap size={16} className="text-amber-400" />,
-      label: 'TÍN HIỆU HOẠT ĐỘNG',
-      value: `${activeSigs.length}`,
-      sub: best ? `mạnh nhất: #${best.symbol} ${best.quality}` : 'chưa có tín hiệu',
+      label: marketOpen ? 'TÍN HIỆU HOẠT ĐỘNG' : 'TÍN HIỆU',
+      value: marketOpen ? `${activeSigs.length}` : 'TẠM DỪNG',
+      sub: !marketOpen ? `Thị trường đóng · ${activeSigs.length} tín hiệu chờ` : best ? `mạnh nhất: #${best.symbol} ${best.quality}` : 'chưa có tín hiệu',
+      valueCls: marketOpen ? undefined : 'text-amber-300',
       onClick: onGoRadar,
     },
     {

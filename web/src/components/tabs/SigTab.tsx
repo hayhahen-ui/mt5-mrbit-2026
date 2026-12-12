@@ -6,8 +6,8 @@ import {
   ENGINE_IDS, ENGINE_NAMES, ENGINE_TAGS, ENGINE_DESC, EngineId,
   getEngineToggles, setEngineToggle,
 } from '../../lib/engines';
-import { evalSessions } from '../../lib/sessions';
-import { currentSession, entryGate } from '../../lib/signalEngine';
+import { closedMessage, evalSessions, marketStatus, MARKET_NOTE } from '../../lib/sessions';
+import { entryGate } from '../../lib/signalEngine';
 import { guardStats } from '../../lib/quoteGuard';
 
 interface SigTabProps {
@@ -77,12 +77,14 @@ export const SigTab: React.FC<SigTabProps> = ({
     detail: `DD hôm nay ${dd.toFixed(2)}% / giới hạn ${ddMax}%`,
   });
 
-  const openSessions = evalSessions(new Date()).filter((s) => s.isOpen).map((s) => s.label);
+  const now = new Date();
+  const market = marketStatus(now);
+  const sessions = evalSessions(now);
+  const active = sessions.filter(s => s.isOpen).map(s => s.label);
   gates.push({
-    id: 'session', label: 'Phiên giao dịch', blocking: false, pass: null,
-    detail: snapshot?.session
-      ? `Phiên lúc đánh giá: ${snapshot.session} · đang mở: ${openSessions.join(', ') || '—'}`
-      : `Đang mở: ${openSessions.join(', ') || '—'} (phiên: ${currentSession()})`,
+    id: 'session', label: 'Phiên giao dịch', blocking: !market.open, pass: market.open ? null : false,
+    detail: !market.open ? closedMessage(market.nextOpen)
+      : `${active.length ? 'Đang mở ' + active.join(', ') : 'Ngoài phiên chính'}${snapshot?.session ? ' · Phiên lúc đánh giá ' + snapshot.session : ''}`,
   });
 
   const warmup = snapshot?.warmup || asset?.warmup || '0/20';

@@ -30,6 +30,7 @@ import { checkNewsFilter, totalScore } from './lib/scoring';
 import { ShadowPanel } from './components/ShadowPanel';
 import { useMarketData } from './hooks/useMarketData';
 import { SessionClocks } from './components/SessionClocks';
+import { closedMessage, marketClosed, marketStatus } from './lib/sessions';
 import { ChartPanel } from './components/ChartPanel';
 import { DashboardStrip } from './components/DashboardStrip';
 import { findLatestKaizenFor, linkKaizenOutcome, clearKaizen, loadKaizen } from './lib/kaizen';
@@ -60,6 +61,24 @@ function loadDefaultAuto(): AutoCloseConfig {
 }
 
 export const App: React.FC = () => {
+  const [marketOpen, setMarketOpen] = useState(() => !marketClosed());
+  useEffect(() => {
+    let timer: number;
+    const refresh = () => {
+      window.clearTimeout(timer);
+      setMarketOpen(!marketClosed());
+      timer = window.setTimeout(refresh, 60_000 - Date.now() % 60_000);
+    };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
+
   const [dbBlocked, setDbBlocked] = useState(upgradeBlocked);
   useEffect(monitorArchives, []);
   useEffect(() => {
@@ -270,8 +289,16 @@ export const App: React.FC = () => {
     );
   }, [assets, feePreset]);
 
+  const blockClosedMarket = () => {
+    const status = marketStatus();
+    if (status.open) return false;
+    showToast(closedMessage(status.nextOpen));
+    return true;
+  };
+
   // 1-Click Order Execution: 3-Tier Split
   const handleExecuteTrade = (sig: Signal, totalLot: number) => {
+    if (blockClosedMarket()) return;
     if (!isTradableSymbol(sig.symbol)) {
       showToast(`#${sig.symbol} không còn nguồn giá để mở lệnh.`);
       return;
@@ -295,6 +322,7 @@ export const App: React.FC = () => {
     }
     const manual = gate.reasons.length > 0;
     if (manual && !window.confirm(`${gate.reasons.join(' · ')}. RR tại giá ${fill}: ${gate.rr.toFixed(2)}. Xác nhận mở MANUAL?`)) return;
+    if (manual && blockClosedMarket()) return;
     // Chia 3 tầng nhưng mỗi tầng tối thiểu 0.01; nếu totalLot < 0.03 thì dồn hết vào TP1
     let lot1: number, lot2: number, lot3: number;
     if (totalLot < 0.03) {
@@ -557,6 +585,7 @@ export const App: React.FC = () => {
 
       {/* Header Bar */}
       <Header
+        marketOpen={marketOpen}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         selectedAsset={selectedAsset}
@@ -613,6 +642,7 @@ export const App: React.FC = () => {
 
       {/* Dashboard tổng quan */}
       <DashboardStrip
+        marketOpen={marketOpen}
         assets={assets}
         signals={signals}
         journal={journal}
