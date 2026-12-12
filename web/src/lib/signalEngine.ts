@@ -290,7 +290,7 @@ export function evaluateSignal(
 
   // Lot theo % rủi ro trên số liệu thật
   const riskAmount = equity * (riskPct / 100);
-  const pipValue = asset.symbol === 'XAGUSD' ? usdPerPipPerLot(asset.symbol) : asset.category === 'Forex' ? 10 : 1;
+  const pipValue = usdPerPipPerLot(asset.symbol, price);
   const slPips = Math.max(toPips(riskDist), 1);
   const suggestedLot = Math.max(0.01, Number((riskAmount / (slPips * pipValue)).toFixed(2)));
 
