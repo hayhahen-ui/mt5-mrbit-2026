@@ -1,12 +1,17 @@
 /**
  * tdStore.ts — Kho nến TwelveData (localStorage, một phần của masterdata).
- * 9 cặp forex × 96 nến 5m, làm mới mỗi 20 phút.
+ * 10 mã, tối đa 288 nến M5/mã, làm mới mỗi 30 phút.
  */
 import { TdCandle } from './twelvedata';
 
 const KEY = 'nexuspilot-td-candles-v1';
 
-export interface TdCache { at: number; candles: Record<string, TdCandle[]> }
+export interface TdCache {
+  at: number;
+  candles: Record<string, TdCandle[]>;
+  // Chỉ đánh dấu từng mã sau lần fetch UTC đầu tiên. Không tin timestamp Exchange cũ.
+  utcAsOf?: Record<string, number>;
+}
 
 export function getTdCache(): TdCache | null {
   try {
@@ -18,26 +23,26 @@ export function getTdCache(): TdCache | null {
   } catch { return null; }
 }
 
-export function setTdCache(candles: Record<string, TdCandle[]>) {
+export function setTdCache(candles: Record<string, TdCandle[]>, utcAsOf: Record<string, number> = {}) {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), candles }));
+    localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), candles, utcAsOf }));
   } catch { /* noop */ }
 }
 
 /** Merge thêm nến mới vào cache (dedupe theo timestamp). */
-export function mergeTdCandles(symbol: string, fresh: TdCandle[], keep = 288): TdCandle[] {
+export function mergeTdCandles(symbol: string, fresh: TdCandle[], keep = 288, requestedAt = Date.now()): TdCandle[] {
   const cache = getTdCache();
-  const old = cache?.candles?.[symbol] || [];
-  const seen = new Set(old.map((c) => c.t));
-  const merged = [...old];
-  for (const c of fresh) {
-    if (!seen.has(c.t)) { merged.push(c); seen.add(c.t); }
+  const utcAsOf = cache?.utcAsOf || {};
+  const previous = utcAsOf[symbol] ?? 0;
+  if (previous > requestedAt) return cache?.candles[symbol] || [];
+  // Nến đang chạy ở lần đọc trước không tự trở thành nến đã chốt khi đồng hồ chạy qua biên.
+  const merged = new Map<number, TdCandle>();
+  for (const c of cache?.candles[symbol] || []) {
+    if (c.t + 300_000 <= previous) merged.set(c.t, c);
   }
-  merged.sort((a, b) => a.t - b.t);
-  const out = merged.slice(-keep);
-  const all = cache?.candles || {};
-  all[symbol] = out;
-  setTdCache(all);
+  for (const c of fresh) merged.set(c.t, c);
+  const out = [...merged.values()].sort((a, b) => a.t - b.t).slice(-keep);
+  setTdCache({ ...cache?.candles, [symbol]: out }, { ...utcAsOf, [symbol]: requestedAt });
   return out;
 }
 

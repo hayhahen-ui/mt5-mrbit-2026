@@ -82,14 +82,14 @@ export function rsi(values: number[], period = 14): number {
 }
 
 /** Phiên đang mở theo múi giờ chuẩn của sàn (đồng bộ với thanh đồng hồ) */
-export function currentSession(): string {
-  const open = evalSessions(new Date())
+export function currentSession(at = new Date()): string {
+  const open = evalSessions(at)
     .filter((s) => s.isOpen)
     .map((s) => s.label);
   return open.length ? open.join('+') : 'Nghỉ phiên';
 }
 
-function sessionPoints(session: string): { points: number; detail: string } {
+export function sessionPoints(session: string): { points: number; detail: string } {
   // P1-kaizen 16/10/2026: finding "Phien giao dich khong phan biet thang/thua" (WR 21-31%) -> giam 50%
   if (session.includes('London') || session.includes('New York'))
     return { points: 5, detail: `Phiên ${session} — thanh khoản cao` };
@@ -103,8 +103,19 @@ function sessionPoints(session: string): { points: number; detail: string } {
 export class PriceHistory {
   private map = new Map<string, number[]>();
 
-  seed(symbol: string, closes: number[]) {
+  // Timestamps are observation metadata only. Keep the same dedup and trim as live prices.
+  private times = new Map<string, number[]>();
+
+  seed(symbol: string, closes: number[], timestamps?: number[]) {
     this.map.set(symbol, closes.slice(-MAX_HISTORY));
+    this.times.set(symbol, (timestamps ?? closes.map(() => NaN)).slice(-MAX_HISTORY));
+  }
+
+  spanSec(symbol: string): number | null {
+    const ts = this.times.get(symbol);
+    if (!ts?.length) return null;
+    const span = ts[ts.length - 1] - ts[0];
+    return Number.isFinite(span) && span >= 0 ? span / 1000 : null;
   }
 
   push(symbol: string, price: number) {
@@ -114,6 +125,10 @@ export class PriceHistory {
     arr.push(price);
     if (arr.length > MAX_HISTORY) arr.shift();
     this.map.set(symbol, arr);
+    const ts = this.times.get(symbol) || [];
+    ts.push(Date.now());
+    if (ts.length > MAX_HISTORY) ts.shift();
+    this.times.set(symbol, ts);
   }
 
   get(symbol: string): number[] {

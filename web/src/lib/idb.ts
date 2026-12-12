@@ -6,7 +6,8 @@
  */
 
 const DB_NAME = 'nexuspilot-v1';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
+export const SHADOW_STORE = 'm5ShadowLog';
 export let upgradeBlocked = false;
 let clearGeneration = 0;
 export const neuralClearGeneration = () => clearGeneration;
@@ -25,6 +26,10 @@ function openDb(): Promise<IDBDatabase> {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
+      if (!db.objectStoreNames.contains(SHADOW_STORE)) {
+        const log = db.createObjectStore(SHADOW_STORE, { keyPath: ['candleT', 'symbol'] });
+        log.createIndex('due', 'due'); // Chỉ các mốc chưa chấm, không quét lại 100k dòng.
+      }
       // keyPath 'id': dùng id sẵn có của bản ghi (KZ-.../NN-...) để put() upsert được
       if (!db.objectStoreNames.contains('kaizen')) {
         db.createObjectStore('kaizen', { keyPath: 'id' });

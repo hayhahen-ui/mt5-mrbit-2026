@@ -4,7 +4,8 @@ import { INITIAL_ASSETS } from '../data/mockData';
 import { fetchAllQuotes, fetchMetalQuotes, fetchForexQuotes } from '../lib/marketData';
 import { Quote } from '../types';
 import { getTdKey, tdCandles, TD_LIST, TD_QUOTE_LIST, tdHasQuota, sleep, TD_GAP_MS, recordTdError, clearTdError } from '../lib/twelvedata';
-import { mergeTdCandles } from '../lib/tdStore';
+import { createM5Shadow, liveScore, type ShadowStatus } from '../lib/m5Shadow';
+import { getTdCache, mergeTdCandles } from '../lib/tdStore';
 import { getGhPat, ghAutoSync, ghSyncNow, ghSyncStatus } from '../lib/ghSync';
 import { migrateKaizenToIdb } from '../lib/kaizen';
 import { migrateNeuralToIdb } from '../lib/neural/repository';
@@ -14,7 +15,7 @@ import { PriceHistory, evaluateSignal } from '../lib/signalEngine';
 import { getEngineToggles } from '../lib/engines';
 import { guardQuote } from '../lib/quoteGuard';
 import { observeCandidate } from '../lib/neural/observer';
-import { recordPrices, seedCloses, HEATMAP_SYMBOLS } from '../lib/priceHistory';
+import { recordPrices, seedPoints, HEATMAP_SYMBOLS } from '../lib/priceHistory';
 import { maybeForexSnapshot } from '../lib/forexJournal';
 import { totalScore } from '../lib/scoring';
 import { freshVerifyQuote, noteVerifyVisibility, recordVerify, verifyOnQuote } from '../lib/verifyStore';
@@ -36,6 +37,7 @@ export interface MarketDataState {
   newsSource: string;
   lastUpdated: number;
   loading: boolean;
+  shadow?: { rows: ShadowStatus[]; error: boolean };
 }
 
 /** Cache điểm vĩ mô (tính 1 lần, dùng cho mọi lần evaluate) */
@@ -100,6 +102,36 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
   const historyRef = useRef(new PriceHistory());
   /** Giá forex mới nhất từ TwelveData { sym: { price, at } } */
   const tdRef = useRef<Record<string, { price: number; at: number }>>({});
+  const [shadow] = useState(() => createM5Shadow());
+  const [shadowView, setShadowView] = useState({ rows: [] as ShadowStatus[], error: false });
+  const [shadowBatch, setShadowBatch] = useState<Record<string, Quote> | null>(null);
+  const tdRevision = useRef(0);
+
+  // Sau commit React, không ghi IDB trong updater live. Không gọi getMacroScoresSync (có fetch).
+  useEffect(() => {
+    if (!shadowBatch) return;
+    let active = true;
+    shadow.observe(shadowBatch, tdRevision.current, getTdCache, (symbol, now) => {
+      const signal = state.signals[symbol];
+      const baseLive = signal?.baseScore ?? null;
+      const seed = tdRef.current[symbol]?.at;
+      const macro = macroCache?.[symbol];
+      return {
+        dirLive: signal?.direction ?? null, baseLive,
+        scoreLive: liveScore(signal),
+        histLenLive: historyRef.current.get(symbol).length,
+        histSpanSecLive: historyRef.current.spanSec(symbol),
+        minSinceTdSeed: seed ? (now - seed) / 60_000 : null,
+        macroScore: macro?.score ?? null, macroCoverage: macro?.coveragePct ?? 0,
+      };
+    }).then(rows => {
+      if (active) setShadowView(prev => prev.rows === rows && !prev.error ? prev : { rows, error: false });
+    }).catch(() => {
+      if (active) setShadowView(prev => ({ ...prev, error: true }));
+    });
+    return () => { active = false; };
+  }, [shadow, shadowBatch, state.signals]);
+
   /** Ghi đè quote forex bằng giá TwelveData nếu còn tươi (<45'). */
   const tdOverride = (quotes: Record<string, Quote>): Record<string, Quote> => {
     const now = Date.now();
@@ -126,12 +158,14 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
     for (let i = 0; i < TD_LIST.length; i++) {
       const sym = TD_LIST[i];
       try {
+        const requestedAt = Date.now();
         const candles = await tdCandles(sym, 96);
         if (candles.length >= 5) {
-          mergeTdCandles(sym, candles);
+          mergeTdCandles(sym, candles, 288, requestedAt);
+          tdRevision.current++;
           recordPricePoints(sym, candles.map((c) => ({ t: c.t, p: c.c })));
           const closes = candles.map((c) => c.c);
-          historyRef.current.seed(sym, closes);
+          historyRef.current.seed(sym, closes, candles.map(c => c.t));
           const last = candles[candles.length - 1];
           tdRef.current[sym] = { price: last.c, at: Date.now() };
           clearTdError(sym);
@@ -172,6 +206,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
 
       // Also close expired windows when the poll failed or every tick was rejected.
       verifyOnQuote(clean);
+      setShadowBatch(clean);
       if (Object.keys(clean).length === 0) return;
 
       // Nhật ký dữ liệu forex: ghi lịch sử giá (heatmap) + snapshot 15 phút
@@ -318,8 +353,8 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
       try {
         for (const sym of HEATMAP_SYMBOLS) {
           if (historyRef.current.get(sym).length >= 20) continue;
-          const closes = seedCloses(sym, 120);
-          if (closes.length >= 5) historyRef.current.seed(sym, closes);
+          const points = seedPoints(sym, 120);
+          if (points.length >= 5) historyRef.current.seed(sym, points.map(p => p.p), points.map(p => p.t));
         }
       } catch { /* bỏ qua */ }
       const tdQuotes = tdOverride({});
@@ -409,5 +444,5 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
     };
   }, [applyQuotes]);
 
-  return state;
+  return { ...state, shadow: shadowView };
 }
