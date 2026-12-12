@@ -83,7 +83,7 @@ test('Nâng v1 bị chặn báo banner, giữ dữ liệu, index sắp theo asOf
   const opening = db();
   await blocked;
   const upgraded = await opening;
-  assert.equal(upgraded.version, 3);
+  assert.equal(upgraded.version, 4);
   assert.ok(upgraded.objectStoreNames.contains('m5ShadowLog'));
   assert.ok(upgraded.objectStoreNames.contains('neuralArchive'));
   assert.deepEqual(await oldestKeys('neural','snapshot.asOf',2), ['b','c']);

@@ -1,4 +1,5 @@
 import { idbCount } from '../idb';
+import type { packKaizen, Protection } from '../kaizenArchive';
 import { getDeviceId } from '../groupSync';
 import { invalidateColdCount } from '../neural/repository';
 import { bearer, changed, config, folderReady, saveConfig, setConfirmedFolder } from './auth';
@@ -30,14 +31,19 @@ async function locked(action: () => Promise<void>, auto = false) {
     activity.quota = e instanceof DriveError && e.reason === 'storageQuotaExceeded';
   } finally { activity.busy = false; changed(); }
 }
-function inWorker(limit: number): Promise<Awaited<ReturnType<typeof pack>>> {
+function inWorker(limit: number): ReturnType<typeof pack>;
+function inWorker(refs: Protection): ReturnType<typeof packKaizen>;
+function inWorker(input: number | Protection): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./pack.worker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = e => { worker.terminate(); e.data.error ? reject(new Error(e.data.error)) : resolve(e.data.result); };
     worker.onerror = e => { worker.terminate(); reject(new Error(e.message)); };
-    worker.postMessage({ limit });
+    worker.postMessage(typeof input === 'number'
+      ? { dataset: 'neural', limit: input } : { dataset: 'kaizen', refs: input });
   });
 }
+
+export const packKaizenInWorker: typeof packKaizen = refs => inWorker(refs);
 
 export const currentJob = () => archiveGet<Job>('active');
 export function freeze(manual: boolean) {

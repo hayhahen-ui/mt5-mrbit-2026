@@ -43,7 +43,7 @@ test('v2 → v3 giữ nguyên kho khác và khóa log theo thời gian + mã', a
   };
   (await request(old)).close();
   const upgraded = await db();
-  assert.equal(upgraded.version, 3);
+  assert.equal(upgraded.version, 4);
   assert.deepEqual(upgraded.transaction(SHADOW_STORE).objectStore(SHADOW_STORE).keyPath, ['candleT', 'symbol']);
   for (const name of ['kaizen', 'neural', 'neuralArchive'])
     assert.deepEqual(await request(upgraded.transaction(name).objectStore(name).get('safe')), { id: 'safe' });
