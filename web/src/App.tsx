@@ -405,7 +405,7 @@ export const App: React.FC = () => {
       : outcome === 'SL' ? pos.sl
       : outcome === 'BE' ? pos.entryPrice
       : px;
-    const entry = entryFromPosition(pos, outcome, exitPrice, digits, closeMethod, closeNote);
+    const entry = entryFromPosition(pos, outcome, exitPrice, digits, closeMethod, closeNote, feePreset);
     positionsRef.current = positionsRef.current.filter((p) => p.id !== id);
     setJournal((prev) => [...prev, entry]);
     // Dual-write đóng lệnh lên kho server (nấc 2)

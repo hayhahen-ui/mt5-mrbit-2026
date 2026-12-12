@@ -390,7 +390,8 @@ ${rows}
                   )}
                   {openCard === 'usd' && (
                     <>
-                      {sub('Công thức', `$ NET (đã trừ phí) = Σ entryPnlNetUsd = ${fmtUsd(rawUsd)} (thô) − ${fmtUsd(pnlClean.excludedUsd)} (${pnlClean.excludedCount} outlier lot) = ${fmtUsd(totalUsd)}`)}
+                      {sub('Công thức', `NET mỗi lệnh = P&L gộp − phí khứ hồi + swap. Tổng NET = ${fmtUsd(rawUsd)} − ${fmtUsd(pnlClean.excludedUsd)} (${pnlClean.excludedCount} outlier lot) = ${fmtUsd(totalUsd)}`)}
+                      {sub('Phí', 'Từ Wave 1.2, phí và swap được chốt khi đóng lệnh. Chỉ lệnh cũ hoặc bản ghi thiếu hay hỏng dữ liệu phí dùng preset hiện tại.')}
                       {sub('Theo mã', perSym((s) => `${s.symbol}: ${s.totalUsd >= 0 ? '+' : ''}${fmtUsd(s.totalUsd)} (${s.n} lệnh)`))}
                       <div className="text-[10px] text-slate-500 font-sans">Outlier = lot gấp 10 lần trung vị — đã loại khỏi tổng, đánh dấu ⚠lot dưới bảng.</div>
                     </>

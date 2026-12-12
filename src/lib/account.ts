@@ -165,7 +165,13 @@ export function livePnlNetUsd(
 }
 
 /** P&L NET của một bản ghi sổ = gross − phí khứ hồi + swap các đêm đã giữ. */
-export function entryPnlNetUsd(e: JournalEntry, preset: FeePreset = loadFeePreset()): number {
+export function entryPnlNetUsd(e: JournalEntry, preset?: FeePreset): number {
+  const snap = e.feeSnapshot;
+  if (snap && Number.isFinite(snap.feeUsd) && Number.isFinite(snap.swapUsd) && Number.isFinite(snap.nights)) {
+    return Number((entryPnlUsd(e) - snap.feeUsd + snap.swapUsd).toFixed(2));
+  }
+  // Bản cũ hoặc snapshot hỏng dùng trọn công thức cũ, không ghi bổ sung vào sổ.
+  preset ??= loadFeePreset();
   const nights = nightsHeld(e.openTime, e.closeTime);
   return Number((
     entryPnlUsd(e)
