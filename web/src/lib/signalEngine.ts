@@ -6,7 +6,7 @@ import { appendKaizen } from './kaizen';
 import { ENGINE_NAMES, EngineId } from './engines';
 import { newsNearSymbol } from './news';
 import { RawFeatureInputs } from './neural/features';
-import { evalSessions } from './sessions';
+import { evalSessions, marketClosed } from './sessions';
 import { pipSizeOf, usdPerPipPerLot } from './account';
 import { currenciesForSymbol } from './symbolNews';
 
@@ -81,8 +81,11 @@ export function rsi(values: number[], period = 14): number {
   return 100 - 100 / (1 + rs);
 }
 
+const CLOSED_SESSION = 'Thị trường đóng cửa';
+
 /** Phiên đang mở theo múi giờ chuẩn của sàn (đồng bộ với thanh đồng hồ) */
 export function currentSession(at = new Date()): string {
+  if (marketClosed(at)) return CLOSED_SESSION;
   const open = evalSessions(at)
     .filter((s) => s.isOpen)
     .map((s) => s.label);
@@ -90,6 +93,7 @@ export function currentSession(at = new Date()): string {
 }
 
 export function sessionPoints(session: string): { points: number; detail: string } {
+  if (session === CLOSED_SESSION) return { points: 0, detail: CLOSED_SESSION };
   // P1-kaizen 16/10/2026: finding "Phien giao dich khong phan biet thang/thua" (WR 21-31%) -> giam 50%
   if (session.includes('London') || session.includes('New York'))
     return { points: 5, detail: `Phiên ${session} — thanh khoản cao` };

@@ -1,8 +1,10 @@
 import React from 'react';
 import { TabType, Asset } from '../types';
-import { Radio, Volume2, VolumeX, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { MARKET_NOTE } from '../lib/sessions';
+import { DollarSign, Volume2, VolumeX, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 
 interface HeaderProps {
+  marketOpen: boolean;
   activeTab: TabType;
   setActiveTab: (tab: TabType) => void;
   selectedAsset: Asset;
@@ -17,6 +19,7 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
+  marketOpen,
   activeTab,
   setActiveTab,
   selectedAsset,
@@ -60,10 +63,10 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
 
         <div className="flex items-center gap-2">
-          <span className="text-xl">✈️</span>
+          <DollarSign size={18} className="text-sky-400" aria-hidden="true" />
           <div>
             <div className="flex items-center gap-2">
-              <span className="font-bold tracking-wider text-sky-400 text-sm">NEXUSPILOT</span>
+              <span className="font-bold tracking-wider text-sky-400 text-sm">MRBIT-FOREX</span>
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-950 text-sky-400 border border-sky-800 font-mono">v3.00 Pro</span>
             </div>
             <div className="text-[10px] text-slate-400 font-mono hidden sm:block">AI TRADING COCKPIT</div>
@@ -71,9 +74,9 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Live Feed Status */}
-        <div className="hidden lg:flex items-center gap-1.5 ml-3 px-2.5 py-1 rounded-full bg-emerald-950/60 border border-emerald-800/40 text-emerald-400 text-xs">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 radar-pulse"></span>
-          <span className="font-mono text-[11px] font-semibold">FEED LIVE</span>
+        <div role="status" title={MARKET_NOTE} className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border ${marketOpen ? 'bg-emerald-950/60 border-emerald-800/40 text-emerald-400' : 'bg-amber-950/40 border-amber-800/60 text-amber-300'}`}>
+          <span className={`w-2 h-2 rounded-full ${marketOpen ? 'bg-emerald-400 radar-pulse' : 'bg-amber-400'}`} />
+          <span className="font-mono text-[11px] font-semibold">{marketOpen ? 'FEED LIVE' : 'FEED TẮT — THỊ TRƯỜNG ĐÓNG CỬA'}</span>
         </div>
       </div>
 

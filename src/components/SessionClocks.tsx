@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Clock } from 'lucide-react';
-import { evalSessions, partsInTz, fmtClock, fmtDur } from '../lib/sessions';
+import { closedMessage, evalSessions, fmtClock, fmtDur, fmtTimeVN, marketStatus, MARKET_NOTE, partsInTz } from '../lib/sessions';
 
 /**
  * Thanh đồng hồ giao dịch realtime:
@@ -19,7 +19,7 @@ export const SessionClocks: React.FC = () => {
   const local = fmtClock(partsInTz(Intl.DateTimeFormat().resolvedOptions().timeZone, now));
   const utc = fmtClock(partsInTz('UTC', now));
   const sessions = evalSessions(now);
-  const anyOpen = sessions.some((s) => s.isOpen);
+  const market = marketStatus(now);
 
   return (
     <div className="bg-[#0d1322] border-b border-[#1e2b48] px-4 py-1.5 flex items-center gap-4 overflow-x-auto text-xs">
@@ -52,9 +52,9 @@ export const SessionClocks: React.FC = () => {
 
       <div className="ml-auto shrink-0">
         <span className={`text-[10px] font-mono px-2 py-0.5 rounded border font-bold ${
-          anyOpen ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-[#17223b] text-slate-400 border-[#243356]'
+          market.open ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-[#17223b] text-slate-400 border-[#243356]'
         }`}>
-          {anyOpen ? 'THỊ TRƯỜNG ĐANG MỞ' : 'NGOÀI GIỜ GIAO DỊCH'}
+          {market.open ? 'THỊ TRƯỜNG ĐANG MỞ' : `MỞ LẠI ${fmtTimeVN(market.nextOpen)} THỨ HAI (VN)`}
         </span>
       </div>
     </div>
