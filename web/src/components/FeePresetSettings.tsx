@@ -56,8 +56,9 @@ export const FeePresetSettings: React.FC = () => {
         </tbody>
       </table>
       <p>Phí XAGUSD giống nhau ở cả hai preset. Swap là ước lượng chưa đối chiếu với terminal MT5. Giá trị 0 là mức tạm tính cho phần chưa đo.</p>
-      <p>Khi đổi preset, sổ trên máy tính lại NET của cả lệnh cũ. Số NET đã gửi lên server giữ theo preset lúc gửi, nên hai số có thể lệch nhau theo thiết kế.</p>
-      <p>Đổi preset giữa phiên có thể đổi cỡ lot của tín hiệu mới và sàn ngưỡng cắt theo USD của vị thế đang mở.</p>
+      <p>Từ Wave 1.2, sổ lưu phí khứ hồi và swap khi đóng lệnh. Đổi preset sau đó không làm thay đổi NET của lệnh đã chốt phí.</p>
+      <p>Vị thế đang mở dùng preset hiện tại cho NET thả nổi và sàn ngưỡng cắt theo USD. Ngưỡng cắt vẫn so với P&amp;L gộp.</p>
+      <p>Sổ trên máy chỉ tính lại NET theo preset cho lệnh trước Wave 1.2 hoặc bản ghi thiếu hay hỏng dữ liệu phí. Số NET đã gửi lên máy chủ vẫn giữ nguyên.</p>
     </section>
   );
 };

@@ -1,5 +1,5 @@
 import { JournalEntry, JournalOutcome, JournalStats, Position } from '../types';
-import { pipSizeOf } from './account';
+import { feeRoundTripUsd, loadFeePreset, nightsHeld, pipSizeOf, swapUsd, type FeePreset } from './account';
 
 const STORAGE_KEY = 'nexuspilot-journal-v1';
 
@@ -67,13 +67,16 @@ export function entryFromPosition(
   exitPrice: number,
   digits: number | undefined,
   closeMethod: 'tay' | 'auto' = 'tay',
-  closeNote?: string
+  closeNote?: string,
+  preset: FeePreset = loadFeePreset()
 ): JournalEntry {
   const rMultiple = outcome === 'BE' ? 0 : calcRMultiple(pos.type, pos.entryPrice, pos.sl, exitPrice);
   // Cùng đơn vị pip với P&L: bạc/JPY 0.01, vàng 0.1, forex khác 0.0001.
   const pipSize = pipSizeOf(pos.symbol);
   const pips = Number((((pos.type === 'BUY' ? exitPrice - pos.entryPrice : pos.entryPrice - exitPrice)) / pipSize).toFixed(1));
-  const now = new Date().toISOString();
+  const closeTime = new Date().toISOString();
+  const openTime = Number.isFinite(pos.openedAt) ? new Date(pos.openedAt).toISOString() : closeTime;
+  const nights = nightsHeld(openTime, closeTime);
   return {
     id: `J-${Date.now()}-${pos.tier}-${Math.random().toString(36).slice(2, 7)}`,
     signalId: pos.signalId,
@@ -89,8 +92,16 @@ export function entryFromPosition(
     takeProfit: pos.tp,
     score: pos.score ?? 0,
     quality: pos.quality ?? 'Q3',
-    openTime: Number.isFinite(pos.openedAt) ? new Date(pos.openedAt).toISOString() : now,
-    closeTime: now,
+    openTime,
+    closeTime,
+    feeSnapshot: {
+      preset,
+      // Giữ quy ước phí JPY của sổ (6,3 USD/pip/lot), không truyền giá như M5 shadow.
+      feeUsd: feeRoundTripUsd(pos.symbol, pos.lot, preset),
+      swapUsd: swapUsd(pos.symbol, pos.type, pos.lot, nights, preset),
+      nights,
+      capturedAt: closeTime,
+    },
     outcome,
     exitPrice: digits === undefined ? exitPrice : Number(exitPrice.toFixed(digits)),
     rMultiple,

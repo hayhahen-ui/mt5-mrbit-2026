@@ -54,6 +54,14 @@ export interface JournalEntry {
   quality: QualityGrade;
   openTime: string;   // ISO
   closeTime: string;  // ISO
+  /** Phí mô phỏng chốt khi đóng lệnh từ Wave 1.2. Bản ghi cũ có thể không có. */
+  feeSnapshot?: {
+    preset: import('./lib/account').FeePreset;
+    feeUsd: number;
+    swapUsd: number;
+    nights: number;
+    capturedAt: string; // ISO, cùng mốc closeTime
+  };
   outcome: JournalOutcome;
   exitPrice: number;
   rMultiple: number;  // số R đạt được (âm khi thua)
