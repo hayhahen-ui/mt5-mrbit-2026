@@ -127,12 +127,12 @@ export function saveFeePreset(p: FeePreset): void {
  * Chi phí khứ hồi (spread + commission) của một lệnh, USD.
  * Lịch sử crypto/US30 giữ phí khứ hồi bằng 0.
  */
-export function feeRoundTripUsd(symbol: string, lot: number, preset: FeePreset = loadFeePreset()): number {
+export function feeRoundTripUsd(symbol: string, lot: number, preset: FeePreset = loadFeePreset(), price?: number): number {
   const m = FEE_MODELS[preset];
   let spread = 0;
   if (symbol === 'XAUUSD') spread = m.xauSpreadUsdPerOz * 100 * lot;
   else if (symbol === 'XAGUSD') spread = m.xagSpreadUsdPerOz * XAG_OZ_PER_LOT * lot;
-  else if (isForexSymbol(symbol)) spread = m.forexSpreadPips * lot * usdPerPipPerLot(symbol);
+  else if (isForexSymbol(symbol)) spread = m.forexSpreadPips * lot * usdPerPipPerLot(symbol, price);
   const commission = isForexSymbol(symbol) || symbol === 'XAUUSD' ? m.commissionPerLotRt * lot : 0;
   return Number((spread + commission).toFixed(2));
 }

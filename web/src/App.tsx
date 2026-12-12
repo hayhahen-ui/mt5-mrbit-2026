@@ -27,6 +27,7 @@ import { useFeePreset } from './components/FeePresetSettings';
 import { HelpTab } from './components/tabs/HelpTab';
 import { loadJournal, saveJournal, clearJournal, entryFromPosition, OUTCOME_META } from './lib/journal';
 import { checkNewsFilter, totalScore } from './lib/scoring';
+import { ShadowPanel } from './components/ShadowPanel';
 import { useMarketData } from './hooks/useMarketData';
 import { SessionClocks } from './components/SessionClocks';
 import { ChartPanel } from './components/ChartPanel';
@@ -105,7 +106,7 @@ export const App: React.FC = () => {
   const liveBalance = Number((startBalance + realizedPnl).toFixed(2));
   const liveEquity = Number((liveBalance + floatingPnl).toFixed(2));
   // Dữ liệu thị trường THẬT (hook tự poll + engine đánh giá tín hiệu)
-  const { assets, signals, snapshots, news, newsSource, lastUpdated } = useMarketData(liveEquity, account.riskPct);
+  const { assets, signals, snapshots, news, newsSource, lastUpdated, shadow } = useMarketData(liveEquity, account.riskPct);
   const [selectedAsset, setSelectedAsset] = useState<Asset>(assets[0]);
   const [marketContext, setMarketContext] = useState<MarketContextState>(INITIAL_MARKET_CONTEXT);
   const [isDockOpen, setIsDockOpen] = useState(true);
@@ -656,14 +657,17 @@ export const App: React.FC = () => {
               )}
               {activeTab === 'CTX' && <CtxTab marketContext={marketContext} asset={selectedAsset} />}
               {activeTab === 'SIG' && (
-                <SigTab
-                  newsEvents={news}
-                  selectedSymbol={selectedAsset.symbol}
-                  asset={assets.find((a) => a.symbol === selectedAsset.symbol)}
-                  snapshot={snapshots[selectedAsset.symbol]}
-                  signal={signals[selectedAsset.symbol]}
-                  account={liveAccount}
-                />
+                <>
+                  <SigTab
+                    newsEvents={news}
+                    selectedSymbol={selectedAsset.symbol}
+                    asset={assets.find((a) => a.symbol === selectedAsset.symbol)}
+                    snapshot={snapshots[selectedAsset.symbol]}
+                    signal={signals[selectedAsset.symbol]}
+                    account={liveAccount}
+                  />
+                  {shadow && <ShadowPanel {...shadow} signals={signals} />}
+                </>
               )}
               {activeTab === 'RADAR' && (
                 <RadarTab

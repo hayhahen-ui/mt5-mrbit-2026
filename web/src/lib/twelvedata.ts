@@ -80,7 +80,7 @@ export async function tdCandles(symbol: string, outputsize = 96): Promise<TdCand
   if (!tdSym) throw new Error(`Mã ${symbol} không hỗ trợ TwelveData.`);
   if (!tdHasQuota(1)) throw new Error('Hết quota TwelveData hôm nay (giữ biên 750/800).');
   const d = await tdCall('time_series', {
-    symbol: tdSym, interval: '5min', outputsize: String(outputsize), order: 'ASC',
+    symbol: tdSym, interval: '5min', timezone: 'UTC', outputsize: String(outputsize), order: 'ASC',
   });
   bumpUsage(1);
   const vals = Array.isArray(d.values) ? d.values : [];

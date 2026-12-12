@@ -71,19 +71,21 @@ export function priceHistorySize(): number {
 export function recordPricePoints(symbol: string, points: { t: number; p: number }[]): void {
   if (!points || points.length === 0) return;
   const h = read();
-  const arr = h[symbol] || [];
-  const seen = new Set(arr.map((x) => x.t));
+  const now = Date.now();
+  // Điểm Exchange cũ ở tương lai có thể chặn recordPrices nhiều giờ.
+  const arr = (h[symbol] || []).filter(x => x.t <= now);
+  const byTime = new Map(arr.map(x => [x.t, x]));
   let changed = false;
   for (const pt of points) {
     if (!Number.isFinite(pt.p) || pt.p <= 0 || !Number.isFinite(pt.t) || pt.t <= 0) continue;
-    if (seen.has(pt.t)) continue;
-    arr.push({ t: pt.t, p: pt.p });
-    seen.add(pt.t);
+    if (pt.t > now) continue;
+    const old = byTime.get(pt.t);
+    if (old) old.p = pt.p;
+    else { arr.push(pt); byTime.set(pt.t, pt); }
     changed = true;
   }
   if (!changed) return;
   arr.sort((a, b) => a.t - b.t);
-  const now = Date.now();
   const cutoff = now - KEEP_MS;
   while (arr.length > 0 && arr[0].t < cutoff) arr.shift();
   while (arr.length > MAX_POINTS) arr.shift();
@@ -93,8 +95,11 @@ export function recordPricePoints(symbol: string, points: { t: number; p: number
 
 /** Lấy n giá đóng gần nhất của 1 mã (để seed engine warmup sau F5). */
 export function seedCloses(symbol: string, n = 120): number[] {
-  const arr = read()[symbol] || [];
-  return arr.slice(-n).map((p) => p.p);
+  return seedPoints(symbol, n).map(p => p.p);
+}
+
+export function seedPoints(symbol: string, n = 120): Pt[] {
+  return (read()[symbol] || []).slice(-n);
 }
 
 /** % thay đổi so với N phút trước — null khi thiếu dữ liệu (tolerance 50% khung). */
