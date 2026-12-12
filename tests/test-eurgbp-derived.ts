@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { Quote } from './src/types.ts';
-import type { TdCandle } from './src/lib/twelvedata.ts';
-import { crossBars, pickEurgbpQuote, type TdCache } from './src/lib/tdStore.ts';
-import { fetchForexQuotes } from './src/lib/marketData.ts';
-import { createM5Shadow, deriveEURGBP, M5 } from './src/lib/m5Shadow.ts';
+import type { Quote } from '../src/types.ts';
+import type { TdCandle } from '../src/lib/twelvedata.ts';
+import { crossBars, pickEurgbpQuote, type TdCache } from '../src/lib/tdStore.ts';
+import { fetchForexQuotes } from '../src/lib/marketData.ts';
+import { createM5Shadow, deriveEURGBP, M5 } from '../src/lib/m5Shadow.ts';
 
 const start = Date.UTC(2026, 11, 10, 12);
 const now = start + 60_000;

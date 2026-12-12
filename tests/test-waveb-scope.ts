@@ -1,20 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { INITIAL_ASSETS, isTradableSymbol } from './src/data/mockData.ts';
-import { HEATMAP_SYMBOLS } from './src/lib/priceHistory.ts';
-import { heatBias } from './src/lib/forexJournal.ts';
-import { currenciesForSymbol } from './src/lib/symbolNews.ts';
+import { INITIAL_ASSETS, isTradableSymbol } from '../src/data/mockData.ts';
+import { HEATMAP_SYMBOLS } from '../src/lib/priceHistory.ts';
+import { heatBias } from '../src/lib/forexJournal.ts';
+import { currenciesForSymbol } from '../src/lib/symbolNews.ts';
 import {
   entryPnlUsd, entryPnlNetUsd, feeRoundTripUsd, livePnlUsd, pipSizeOf, swapUsd, usdPerPipPerLot,
-} from './src/lib/account.ts';
-import { loadPositions, positionMargin } from './src/lib/positions.ts';
-import { entryFromPosition } from './src/lib/journal.ts';
-import { evaluateSignal, PriceHistory } from './src/lib/signalEngine.ts';
-import { guardQuote, resetGuardStats } from './src/lib/quoteGuard.ts';
-import { fetchAllQuotes, fetchMetalQuotes, SOURCE_DEFS } from './src/lib/marketData.ts';
-import type { JournalEntry } from './src/types.ts';
-import * as server from './api/_supa.js';
-import positionsHandler from './api-server/handlers/positions.js';
+} from '../src/lib/account.ts';
+import { loadPositions, positionMargin } from '../src/lib/positions.ts';
+import { entryFromPosition } from '../src/lib/journal.ts';
+import { evaluateSignal, PriceHistory } from '../src/lib/signalEngine.ts';
+import { guardQuote, resetGuardStats } from '../src/lib/quoteGuard.ts';
+import { fetchAllQuotes, fetchMetalQuotes, SOURCE_DEFS } from '../src/lib/marketData.ts';
+import type { JournalEntry } from '../src/types.ts';
+import * as server from '../api/_supa.js';
+import positionsHandler from '../api-server/handlers/positions.js';
 
 const scope = 'XAUUSD XAGUSD EURUSD GBPUSD USDJPY AUDUSD NZDUSD USDCAD USDCHF EURJPY GBPJPY EURGBP'.split(' ');
 const silver = INITIAL_ASSETS.find((a) => a.symbol === 'XAGUSD')!;

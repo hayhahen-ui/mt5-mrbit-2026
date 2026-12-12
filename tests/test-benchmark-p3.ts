@@ -1,6 +1,6 @@
 // test-benchmark-p3.ts — test P3 (16/10/2026): CSV import + thong ke benchmark (tru doi ung).
-// Chay: node test-benchmark-p3.ts
-import { parseBenchmarkCsv, calcBenchmarkStats } from './src/lib/benchmark.ts';
+// Chạy từ gốc repo bằng node --loader ./ts-resolve-loader.mjs tests/test-benchmark-p3.ts
+import { parseBenchmarkCsv, calcBenchmarkStats } from '../src/lib/benchmark.ts';
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean) => {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   planRotation, KEEP_LOCAL_SNAPS, MAX_SNAPS, takeForexSnapshot, getForexJournal, journalForExport,
-} from './src/lib/forexJournal.ts';
+} from '../src/lib/forexJournal.ts';
 
 const batch = Array.from({ length: MAX_SNAPS }, (_, i) => ({ at: i + 1 }));
 const rotate = (floor: number, through: number) =>
@@ -80,7 +80,7 @@ test('Xoay và ghi nguyên tử, file xuất sau xoay gồm 192 bản mới nh�
 });
 
 test('Checkpoint theo file, khôi phục sau lỗi quota và retry không ghi trùng', async () => {
-  const { ghSyncNow, ghSyncStatus, ghSyncStateError } = await import('./src/lib/ghSync.ts');
+  const { ghSyncNow, ghSyncStatus, ghSyncStateError } = await import('../src/lib/ghSync.ts');
   const old = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const originalFetch = globalThis.fetch;
   const first = { at: Date.UTC(2026, 0, 1, 12), backupId: 'a' };

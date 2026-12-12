@@ -1,9 +1,9 @@
 // test-p1-kaizen.ts — regression ĐB1-kaizen (16/10/2026, user duyệt):
 // BỎ 4 factor nhiễu (bien_dong/rsi/spread/tin_tuc) khỏi công thức —
 // chỉ giữ xu_huong 20đ + dong_luong 20đ + phien 5đ = maxScore 45, chuẩn hóa 0-100.
-// Chay: node --no-warnings --loader ./ts-resolve-loader.mjs test-p1-kaizen.ts
-import { evaluateSignal, PriceHistory } from './src/lib/signalEngine';
-import { maxScore, totalScore } from './src/lib/scoring';
+// Chạy từ gốc repo bằng node --loader ./ts-resolve-loader.mjs tests/test-p1-kaizen.ts
+import { evaluateSignal, PriceHistory } from '../src/lib/signalEngine';
+import { maxScore, totalScore } from '../src/lib/scoring';
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean) => {

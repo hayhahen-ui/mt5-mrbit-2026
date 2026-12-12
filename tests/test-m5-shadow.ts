@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import 'fake-indexeddb/auto';
-import { db, request, SHADOW_STORE, transaction } from './src/lib/idb.ts';
-import { createM5Shadow, deriveEURGBP, M5, MIN_TICKS, persistM5, wilder14 } from './src/lib/m5Shadow.ts';
-import type { Comparison, ShadowRow } from './src/lib/m5Shadow.ts';
-import { getTdCache, mergeTdCandles } from './src/lib/tdStore.ts';
-import { tdCandles, TD_LIST, type TdCandle } from './src/lib/twelvedata.ts';
-import { recordPricePoints, seedPoints } from './src/lib/priceHistory.ts';
-import { PriceHistory, rsi } from './src/lib/signalEngine.ts';
-import type { Quote } from './src/types.ts';
+import { db, request, SHADOW_STORE, transaction } from '../src/lib/idb.ts';
+import { createM5Shadow, deriveEURGBP, M5, MIN_TICKS, persistM5, wilder14 } from '../src/lib/m5Shadow.ts';
+import type { Comparison, ShadowRow } from '../src/lib/m5Shadow.ts';
+import { getTdCache, mergeTdCandles } from '../src/lib/tdStore.ts';
+import { tdCandles, TD_LIST, type TdCandle } from '../src/lib/twelvedata.ts';
+import { recordPricePoints, seedPoints } from '../src/lib/priceHistory.ts';
+import { PriceHistory, rsi } from '../src/lib/signalEngine.ts';
+import type { Quote } from '../src/types.ts';
 
 const end = Date.UTC(2026, 11, 10, 13);
 const compare = (): Comparison => ({

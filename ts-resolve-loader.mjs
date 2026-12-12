@@ -4,7 +4,7 @@
 //    --experimental-strip-types — vì strip-types của Node v22+ KHÔNG xóa được
 //    import type-only viết thiếu từ khóa `type` (vd: import { NewsEvent } from '../types'),
 //    gây SyntaxError "does not provide an export named ...".
-// Chạy test: node --no-warnings --loader ./ts-resolve-loader.mjs test-xxx.ts
+// Từ gốc repo chạy node --loader ./ts-resolve-loader.mjs tests/test-engine-rr.ts
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 

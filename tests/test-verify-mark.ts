@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createVerifyStore, VERIFY_KEY, verifyCsv, verifyStats } from './src/lib/verifyStore.ts';
-import { fetchGoldQuote } from './src/lib/marketData.ts';
-import type { Quote } from './src/types.ts';
+import { createVerifyStore, VERIFY_KEY, verifyCsv, verifyStats } from '../src/lib/verifyStore.ts';
+import { fetchGoldQuote } from '../src/lib/marketData.ts';
+import type { Quote } from '../src/types.ts';
 
 const MIN = 60_000;
 const start = Date.UTC(2026, 0, 1);

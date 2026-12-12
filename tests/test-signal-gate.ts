@@ -1,6 +1,7 @@
-// test-signal-gate.ts — test Phase C (signalGate). Chạy: node test-signal-gate.ts
-import { gateSignal, countBlockRules } from './src/lib/signalGate.ts';
-import type { KnowledgeEntry } from './src/lib/knowledge.ts';
+// test-signal-gate.ts — test Phase C (signalGate).
+// Chạy từ gốc repo bằng node --loader ./ts-resolve-loader.mjs tests/test-signal-gate.ts
+import { gateSignal, countBlockRules } from '../src/lib/signalGate.ts';
+import type { KnowledgeEntry } from '../src/lib/knowledge.ts';
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean) => {

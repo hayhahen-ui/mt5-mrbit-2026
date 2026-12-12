@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { entryFromPosition, loadJournal } from './src/lib/journal.ts';
-import type { Position } from './src/types.ts';
+import { entryFromPosition, loadJournal } from '../src/lib/journal.ts';
+import type { Position } from '../src/types.ts';
 
 const pos = { id: 'p1', symbol: 'XAUUSD', signalId: 'sig1', type: 'BUY', tier: 'TP1', openedAt: 1700000000000,
   entryPrice: 100, currentPrice: 102, lot: .01, sl: 99, tp: 102 } as Position;

@@ -1,7 +1,7 @@
 // test-pnl-xauusd.ts — regression bug 14/10: P&L XAUUSD bị đánh giá thấp 100 lần
 // khiến cắt-lỗ-sớm -$2 không bao giờ kích hoạt (lệnh thật -$15.66 mới đóng).
-// Chạy: node --loader ./ts-resolve-loader.mjs test-pnl-xauusd.ts
-import { livePnlUsd, entryPnlUsd, usdPerPipPerLot } from './src/lib/account.ts';
+// Chạy từ gốc repo bằng node --loader ./ts-resolve-loader.mjs tests/test-pnl-xauusd.ts
+import { livePnlUsd, entryPnlUsd, usdPerPipPerLot } from '../src/lib/account.ts';
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, extra?: unknown) => {

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import 'fake-indexeddb/auto';
-import { idbCount, request, SHADOW_STORE, transaction } from './src/lib/idb.ts';
-import { exportM5Shadow } from './src/lib/m5ShadowExport.ts';
+import { idbCount, request, SHADOW_STORE, transaction } from '../src/lib/idb.ts';
+import { exportM5Shadow } from '../src/lib/m5ShadowExport.ts';
 
 const clock = () => Date.UTC(2026, 0, 2, 3, 4, 59);
 const readAll = () => transaction([SHADOW_STORE], 'readonly',

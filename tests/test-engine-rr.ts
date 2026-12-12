@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { usdPerPipPerLot } from './src/lib/account.ts';
-import { INITIAL_ASSETS } from './src/data/mockData.ts';
-import { entryGate, evaluateSignal, PriceHistory, stdevPct } from './src/lib/signalEngine.ts';
-import type { Signal } from './src/types.ts';
-import handler from './api-server/handlers/positions.js';
+import { usdPerPipPerLot } from '../src/lib/account.ts';
+import { INITIAL_ASSETS } from '../src/data/mockData.ts';
+import { entryGate, evaluateSignal, PriceHistory, stdevPct } from '../src/lib/signalEngine.ts';
+import type { Signal } from '../src/types.ts';
+import handler from '../api-server/handlers/positions.js';
 
 const asset = INITIAL_ASSETS.find(a => a.symbol === 'XAUUSD')!;
 const evaluate = (prices: number[], previousSignal?: Signal) => {
