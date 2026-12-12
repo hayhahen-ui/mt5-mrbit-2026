@@ -1,4 +1,5 @@
 import { Quote } from '../types';
+import { getTdCache, pickEurgbpQuote } from './tdStore';
 
 /**
  * Tầng dữ liệu thị trường THẬT — toàn bộ nguồn free, không cần API key.
@@ -93,7 +94,7 @@ export async function fetchMetalQuotes(): Promise<Record<string, Quote>> {
   return result;
 }
 
-/** Forex từ ER-API (base USD) → suy ra các cặp */
+/** EURGBP ưu tiên hai nến cùng mốc trong cache TD, dự phòng bằng tỷ giá ngày ER-API. */
 export async function fetchForexQuotes(): Promise<Quote[]> {
   const t0 = now();
   try {
@@ -120,7 +121,7 @@ export async function fetchForexQuotes(): Promise<Quote[]> {
       q('USDCHF', r.CHF),
       q('EURJPY', r.JPY / r.EUR),
       q('GBPJPY', r.JPY / r.GBP),
-      q('EURGBP', r.GBP / r.EUR),
+      pickEurgbpQuote(q('EURGBP', r.GBP / r.EUR), getTdCache(), now()),
     ].map((x) => ({ ...x, price: Number(x.price.toFixed(jpy(x.symbol) ? 3 : 5)) }));
   } catch (e) {
     markHealth('erapi', false, null, e instanceof Error ? e.message : 'fetch failed');

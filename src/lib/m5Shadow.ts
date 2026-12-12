@@ -4,7 +4,7 @@ import { HEATMAP_SYMBOLS } from './priceHistory';
 import { currentSession, ema, roc, rsi, sessionPoints, stdevPct } from './signalEngine';
 import { getVerdict } from './scoring';
 import { request, SHADOW_STORE, transaction } from './idb';
-import type { TdCache } from './tdStore';
+import { crossBars, type TdCache } from './tdStore';
 import type { TdCandle } from './twelvedata';
 
 export const M5 = 300_000;
@@ -94,14 +94,9 @@ function valid(b: Bar) {
     && b.l <= Math.min(b.c, b.o) && b.h >= Math.max(b.c, b.o);
 }
 
-// Chưa xác minh quyền EUR/GBP của gói free. Không thêm credit hoặc thay TD_LIST.
-// H/L là biên xấp xỉ vì cực trị hai cặp không nhất thiết xảy ra đồng thời.
+// observe chỉ chuyển vào nến đã đóng tại thời điểm đọc TD của từng mã.
 export function deriveEURGBP(eur: TdCandle[], gbp: TdCandle[]): TdCandle[] {
-  const denominators = new Map(gbp.filter(valid).map(b => [b.t, b]));
-  return eur.filter(valid).flatMap(a => {
-    const b = denominators.get(a.t);
-    return b ? [{ t: a.t, o: a.o / b.o, c: a.c / b.c, h: a.h / b.l, l: a.l / b.h }] : [];
-  });
+  return crossBars(eur.filter(valid), gbp.filter(valid));
 }
 
 function freshMetal(q: Quote | undefined, symbol: string, now: number): q is Quote {

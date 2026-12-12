@@ -3,6 +3,7 @@
  * 10 mã, tối đa 288 nến M5/mã, làm mới mỗi 30 phút.
  */
 import { TdCandle } from './twelvedata';
+import type { Quote } from '../types';
 
 const KEY = 'nexuspilot-td-candles-v1';
 
@@ -11,6 +12,34 @@ export interface TdCache {
   candles: Record<string, TdCandle[]>;
   // Chỉ đánh dấu từng mã sau lần fetch UTC đầu tiên. Không tin timestamp Exchange cũ.
   utcAsOf?: Record<string, number>;
+}
+
+// Ghép đúng thời điểm mở nến. H/L xấp xỉ vì cực trị hai cặp có thể khác thời điểm.
+export function crossBars(eur: TdCandle[], gbp: TdCandle[]): TdCandle[] {
+  const byTime = new Map(gbp.filter(b => Number.isFinite(b?.t)).map(b => [b.t, b]));
+  return eur.flatMap(a => {
+    const b = byTime.get(a?.t);
+    if (!b) return [];
+    // Giữ mốc có close lỗi để picker không lùi sang một giá cũ rồi gắn LIVE.
+    const c = Number.isFinite(a.c) && a.c > 0 && Number.isFinite(b.c) && b.c > 0 ? a.c / b.c : NaN;
+    return [{ t: a.t, o: a.o / b.o, c, h: a.h / b.l, l: a.l / b.h }];
+  });
+}
+
+export function pickEurgbpQuote(erQuote: Quote, cache: TdCache | null, now: number): Quote {
+  const eur = cache?.candles?.EURUSD, gbp = cache?.candles?.GBPUSD;
+  if (!Array.isArray(eur) || !Array.isArray(gbp) || !Number.isFinite(now)) return erQuote;
+
+  // Quote nhận cả nến đang hình thành. Shadow lọc nến chưa đóng trước khi ghép.
+  let latest: TdCandle | undefined;
+  for (const bar of crossBars(eur, gbp)) {
+    if (!latest || bar.t > latest.t) latest = bar;
+  }
+  if (!latest || latest.t > now || now - (latest.t + 300_000) > 35 * 60_000) return erQuote;
+  const price = Number(latest.c.toFixed(5));
+  if (!Number.isFinite(price) || price <= 0) return erQuote;
+  return { symbol: 'EURGBP', price, change24h: 0, source: 'LIVE',
+    sourceName: 'TwelveData EURUSD/GBPUSD', updatedAt: now };
 }
 
 export function getTdCache(): TdCache | null {
