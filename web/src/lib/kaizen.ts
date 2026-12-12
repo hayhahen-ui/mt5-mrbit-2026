@@ -4,10 +4,11 @@ import { idbAdd, idbPut, idbGetAll, idbClear, idbSizeEstimate } from './idb';
 /**
  * Kaizen — 2 tầng lưu trữ:
  * - NÓNG (localStorage, đồng bộ): 300 bản gần nhất → phân tích realtime, tìm/link nhanh.
- * - LẠNH (IndexedDB, hàng GB): toàn bộ lịch sử, append-only, không tự xóa.
+ * - LẠNH (IndexedDB, hàng GB): lịch sử trên máy, chỉ xoay thủ công sau khi xác minh Drive.
  * Di trú 1 lần: bản ghi cũ vượt quá 300 được chuyển xuống IDB (không mất dữ liệu).
  */
-const KEY = 'nexuspilot-kaizen-v1';
+export const KAIZEN_KEY = 'nexuspilot-kaizen-v1';
+const KEY = KAIZEN_KEY;
 const HOT = 300;
 const MIGRATED_KEY = 'nexuspilot-kaizen-migrated-v1';
 

@@ -46,8 +46,13 @@ export function loadPositions(): Position[] {
   }
 }
 
+// Giữ cả tham chiếu trong RAM nếu ghi localStorage thất bại hoặc tab khác ghi sau.
+let kaizenIds: string[] = [];
+export const positionKaizenIds = () => kaizenIds.slice();
+
 /** Lưu vị thế đang mở */
 export function savePositions(positions: Position[]): void {
+  kaizenIds = positions.flatMap(p => p.kaizenId ? [p.kaizenId] : []);
   try {
     localStorage.setItem(POSITIONS_KEY, JSON.stringify(positions));
   } catch {
@@ -57,6 +62,7 @@ export function savePositions(positions: Position[]): void {
 
 /** Xóa vị thế đã lưu */
 export function clearPositions(): void {
+  kaizenIds = [];
   try {
     localStorage.removeItem(POSITIONS_KEY);
   } catch {

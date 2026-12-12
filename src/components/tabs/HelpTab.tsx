@@ -4,6 +4,7 @@ import { MfSettings } from '../MfSettings';
 import { TwelvedataSettings } from '../TwelvedataSettings';
 import { FredSettings } from '../FredSettings';
 import { NeuralArchiveSettings } from '../NeuralArchiveSettings';
+import { KaizenArchiveSettings } from '../KaizenArchiveSettings';
 import { FeePresetSettings } from '../FeePresetSettings';
 import { GhSyncSettings } from '../GhSyncSettings';
 import { HelpCircle, Keyboard, CheckSquare } from 'lucide-react';
@@ -33,6 +34,7 @@ export const HelpTab: React.FC = () => {
       <GhSyncSettings />
       <FeePresetSettings />
       <NeuralArchiveSettings settings />
+      <KaizenArchiveSettings settings />
       {/* Keyboard Shortcuts */}
       <div className="glass-panel p-5 space-y-4">
         <div className="flex items-center gap-2">

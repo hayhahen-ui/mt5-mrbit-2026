@@ -1,16 +1,17 @@
 import { db, idbDeleteKeys, neuralClearGeneration, request, transaction } from '../idb';
 import { invalidateColdCount, NEURAL_MAX_RECORDS } from '../neural/repository';
 import { jsonLine, rowHash } from './model';
-import type { Job, Payload, Row } from './model';
+import type { JobStore } from '../idb';
+import type { ArchiveJob, Job, Payload, Row } from './model';
 
 const STORE = 'neuralArchive';
-export function archiveGet<T>(id: string): Promise<T | undefined> {
-  return transaction([STORE], 'readonly', tx => request(tx.objectStore(STORE).get(id)));
+export function archiveGet<T>(id: string, jobs: JobStore = STORE): Promise<T | undefined> {
+  return transaction([jobs], 'readonly', tx => request(tx.objectStore(jobs).get(id)));
 }
-export async function epoch() { return (await archiveGet<{value: string}>('epoch'))?.value ?? ''; }
+export async function epoch(jobs: JobStore = STORE) { return (await archiveGet<{value: string}>('epoch', jobs))?.value ?? ''; }
 
-async function checkEpoch(tx: IDBTransaction, expected: string) {
-  const marker = await request(tx.objectStore(STORE).get('epoch'));
+export async function checkEpoch(tx: IDBTransaction, expected: string, jobs: JobStore = STORE) {
+  const marker = await request(tx.objectStore(jobs).get('epoch'));
   if ((marker?.value ?? '') !== expected) throw new Error('Kho đã được xóa trong lúc xoay. Đã dừng.');
 }
 
@@ -45,11 +46,12 @@ export async function* readRows(store: string, keys: string[]): AsyncGenerator<R
 }
 
 // Web Lock tuần tự hóa các đợt. Epoch trong cùng transaction chặn cả reset ở tab khác.
-export function checkpoint(job: Job, payload?: Payload) {
-  return transaction([STORE], 'readwrite', async tx => {
-    await checkEpoch(tx, job.epoch);
-    const store = tx.objectStore(STORE);
-    const prev: Job | undefined = await request(store.get('active'));
+export function checkpoint(job: ArchiveJob, payload?: Payload) {
+  const jobs = 'fromTs' in job ? 'kaizenArchive' : STORE;
+  return transaction([jobs], 'readwrite', async tx => {
+    await checkEpoch(tx, job.epoch, jobs);
+    const store = tx.objectStore(jobs);
+    const prev: ArchiveJob | undefined = await request(store.get('active'));
     if (payload) {
       if (prev && prev.status !== 'deleted') throw new Error('Còn một đợt chưa hoàn tất.');
       await request(store.put(payload));

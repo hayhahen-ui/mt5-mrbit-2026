@@ -6,16 +6,23 @@ export const BATCH = 50_000;
 export const SUMMARY_KEY = 'nexuspilot-neural-archive-v1';
 export const batchSize = (cold: number, manual: boolean) => manual || cold >= THRESHOLD ? Math.min(cold, BATCH) : 0;
 export type Row = NeuralRecord & { id: string };
-export interface Summary {
+export type Dataset = 'neural' | 'kaizen';
+interface FileSummary {
   fileId: string; name: string; count: number; size: number; md5: string;
-  fromAsOf: string; toAsOf: string; gzip: boolean; uploadedAt: string;
+  gzip: boolean; uploadedAt: string;
 }
-export interface Job extends Summary {
+export interface Summary extends FileSummary { fromAsOf: string; toAsOf: string }
+export interface KaizenSummary extends FileSummary { format: 'kaizen-v1'; fromTs: number; toTs: number }
+export type ArchiveSummary = Summary | KaizenSummary;
+interface JobState {
   id: 'active'; batchId: string; epoch: string; folder: string; client: string;
   status: 'pending' | 'uploading' | 'archived' | 'deleted';
 }
+export type Job = Summary & JobState;
+export type KaizenJob = KaizenSummary & JobState;
+export type ArchiveJob = Job | KaizenJob;
 export interface Payload { id: 'payload'; ids: string[]; hashes: string[]; blob: Blob }
-export const mergeManifest = (...sets: Summary[][]): Summary[] =>
+export const mergeManifest = <T extends FileSummary>(...sets: T[][]): T[] =>
   Array.from(new Map(sets.flat().map(row => [row.fileId, row])).values())
     .sort((a, b) => a.uploadedAt.localeCompare(b.uploadedAt) || a.fileId.localeCompare(b.fileId));
 
@@ -36,7 +43,7 @@ export function verifyBytes(expected: { size: number; md5: string }, actual: { s
 
 const encoder = new TextEncoder();
 export function rowHash(bytes: Uint8Array): string { return new Md5().update(bytes).hex(); }
-export function jsonLine(row: Row) { return encoder.encode(JSON.stringify(row) + '\n'); }
+export function jsonLine(row: unknown) { return encoder.encode(JSON.stringify(row) + '\n'); }
 
 export async function pack(rows: AsyncIterable<Row>, gzip = typeof CompressionStream === 'function') {
   const ids: string[] = [], hashes: string[] = [];

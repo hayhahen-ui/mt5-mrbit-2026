@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { NeuralArchiveSettings } from './NeuralArchiveSettings';
+import { KaizenArchiveSettings } from './KaizenArchiveSettings';
+import { KAIZEN_SUMMARY_KEY } from '../lib/kaizenArchive';
 import { activity } from '../lib/archive/controller';
 import { folderReady } from '../lib/archive/auth';
 import { HardDrive, AlertTriangle, CloudUpload, Trash2, Database, ChevronDown } from 'lucide-react';
@@ -41,12 +43,14 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
     refresh();
     const id = setInterval(refresh, 60000);
     window.addEventListener('neural-archive', refresh);
+    window.addEventListener('kaizen-archive', refresh);
     window.addEventListener('storage', refreshArchive);
     function refreshArchive(e: StorageEvent) {
-      if (e.key === 'nexuspilot-neural-archive-v1') refresh();
+      if (e.key === 'nexuspilot-neural-archive-v1' || e.key === KAIZEN_SUMMARY_KEY) refresh();
     }
     return () => {
       clearInterval(id); window.removeEventListener('neural-archive', refresh);
+      window.removeEventListener('kaizen-archive', refresh);
       window.removeEventListener('storage', refreshArchive);
     };
   }, []);
@@ -138,6 +142,7 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
       </div>
 
       <NeuralArchiveSettings />
+      <KaizenArchiveSettings />
       {showKeys && (
         <div className="rounded-lg bg-slate-900/60 border border-slate-800 p-2.5 space-y-1 text-[10px] font-mono">
           <div className="text-slate-400 font-bold mb-1">localStorage — cache nóng + cấu hình:</div>

@@ -2,11 +2,12 @@
  * idb.ts — Kho IndexedDB cho dữ liệu lớn (dung lượng hàng GB, thay vì 5MB của localStorage).
  * Dùng cho nhật ký Kaizen + Neural (append nhiều, bản ghi nặng).
  * localStorage giữ cache nóng (đồng bộ) cho phân tích realtime; IDB giữ kho lạnh trên máy.
- * Luật dữ liệu: chỉ xoay Neural sau khi xác minh bản lưu trên Drive.
+ * Luật dữ liệu: chỉ xoay Neural và Kaizen sau khi xác minh bản lưu trên Drive.
  */
 
 const DB_NAME = 'nexuspilot-v1';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
+export type JobStore = 'neuralArchive' | 'kaizenArchive';
 export const SHADOW_STORE = 'm5ShadowLog';
 export let upgradeBlocked = false;
 let clearGeneration = 0;
@@ -34,6 +35,7 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains('kaizen')) {
         db.createObjectStore('kaizen', { keyPath: 'id' });
       }
+      if (!db.objectStoreNames.contains('kaizenArchive')) db.createObjectStore('kaizenArchive', { keyPath: 'id' });
       const neural = db.objectStoreNames.contains('neural')
         ? req.transaction!.objectStore('neural') : db.createObjectStore('neural', { keyPath: 'id' });
       if (!neural.indexNames.contains('snapshot.asOf')) neural.createIndex('snapshot.asOf', 'snapshot.asOf');
@@ -86,16 +88,18 @@ function tx<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) 
 }
 
 export function idbDeleteKeys<T>(store: string, keys: string[], guard: (tx: IDBTransaction) => Promise<void>,
-  matches: (value: T, index: number) => boolean): Promise<void> {
+  matches: (value: T, index: number) => boolean, jobs: JobStore = 'neuralArchive',
+  within?: IDBTransaction): Promise<void> {
   if (keys.length > 2000) throw new Error('Lô xóa vượt 2.000 khóa.');
-  return transaction([store, 'neuralArchive'], 'readwrite', async tx => {
+  const remove = async (tx: IDBTransaction) => {
     await guard(tx);
     const records = tx.objectStore(store);
     await Promise.all(keys.map(async (key, index) => {
       const row = await request(records.get(key));
       if (row !== undefined && matches(row, index)) await request(records.delete(key));
     }));
-  });
+  };
+  return within ? remove(within) : transaction([store, jobs], 'readwrite', remove);
 }
 
 /** Thêm 1 bản ghi (append-only). */
@@ -120,16 +124,14 @@ export function idbCount(store: 'kaizen' | 'neural' | typeof SHADOW_STORE): Prom
 
 /** Xóa toàn bộ store — CHỈ gọi khi user bấm tay. */
 export function idbClear(store: 'kaizen' | 'neural'): Promise<void> {
-  if (store === 'neural') {
-    clearGeneration++;
-    return transaction(['neural', 'neuralArchive'], 'readwrite', async tx => {
-      const jobs = tx.objectStore('neuralArchive');
-      await request(tx.objectStore('neural').clear());
-      await request(jobs.clear());
-      await request(jobs.put({ id: 'epoch', value: crypto.randomUUID() }));
-    });
-  }
-  return tx(store, 'readwrite', (s) => s.clear()).then(() => undefined);
+  if (store === 'neural') clearGeneration++;
+  const jobStore: JobStore = store === 'neural' ? 'neuralArchive' : 'kaizenArchive';
+  return transaction([store, jobStore], 'readwrite', async tx => {
+    const jobs = tx.objectStore(jobStore);
+    await request(tx.objectStore(store).clear());
+    await request(jobs.clear());
+    await request(jobs.put({ id: 'epoch', value: crypto.randomUUID() }));
+  });
 }
 
 /**
