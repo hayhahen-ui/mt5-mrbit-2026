@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { usdPerPipPerLot } from './src/lib/account.ts';
 import { INITIAL_ASSETS } from './src/data/mockData.ts';
 import { entryGate, evaluateSignal, PriceHistory, stdevPct } from './src/lib/signalEngine.ts';
 import type { Signal } from './src/types.ts';
@@ -30,6 +31,35 @@ for (const side of [1, -1]) {
     assert.equal(next.fomo, true);
     assert.equal(next.rrTp1, s.rrTp1);
     assert.ok(entryGate(next, closes.at(-1)! + side * atr * 0.6).rr < next.rrTp1!);
+  });
+}
+
+function lotFixture(symbol: string, price: number) {
+  const selected = INITIAL_ASSETS.find(a => a.symbol === symbol)!;
+  const history = new PriceHistory();
+  history.seed(symbol, Array.from({ length: 30 }, (_, i) => price * (1 - (29 - i) / 1e6)));
+  return evaluateSignal({ asset: selected, price, equity: 10_000, riskPct: 1, news: [],
+    sourceName: 'fixture', change24h: 0, dataSource: 'LIVE' }, history, false).signal!;
+}
+
+test('XAUUSD 20 pip và 100 USD rủi ro → lot bằng 1/10 công thức cũ', () => {
+  const s = lotFixture('XAUUSD', 4000);
+  assert.equal(s.pipsSL, 20);
+  const oldLot = 100 / (s.pipsSL * 1);
+  assert.equal(s.suggestedLot, oldLot / 10);
+});
+
+test('USDJPY lấy giá đánh giá 158 thay vì giá seed, 1 pip xấp xỉ 6,33 USD', () => {
+  const s = lotFixture('USDJPY', 158);
+  const value = usdPerPipPerLot('USDJPY', 158);
+  assert.equal(value.toFixed(2), '6.33');
+  assert.equal(s.suggestedLot, Number((100 / (s.pipsSL * (1000 / 158))).toFixed(2)));
+});
+
+for (const [symbol, price, oldValue] of [['XAGUSD', 40, 50], ['EURUSD', 1.1, 10]] as const) {
+  test(`${symbol} giữ lot theo giá trị pip cũ`, () => {
+    const s = lotFixture(symbol, price);
+    assert.equal(s.suggestedLot, Number((100 / (s.pipsSL * oldValue)).toFixed(2)));
   });
 }
 

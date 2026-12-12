@@ -114,7 +114,7 @@ export function idbGetAll<T = any>(store: 'kaizen' | 'neural'): Promise<T[]> {
 }
 
 /** Đếm số bản ghi. */
-export function idbCount(store: 'kaizen' | 'neural'): Promise<number> {
+export function idbCount(store: 'kaizen' | 'neural' | typeof SHADOW_STORE): Promise<number> {
   return tx(store, 'readonly', (s) => s.count());
 }
 

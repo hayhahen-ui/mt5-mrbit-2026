@@ -1,16 +1,69 @@
 import { useEffect, useState } from 'react';
+import { idbCount, SHADOW_STORE } from '../lib/idb';
+import { exportM5Shadow } from '../lib/m5ShadowExport';
 import type { Signal } from '../types';
 import { liveScore, M5, MIN_TICKS, type ShadowStatus } from '../lib/m5Shadow';
 
 export function ShadowPanel({ rows, error, signals }: { rows: ShadowStatus[]; error: boolean; signals: Record<string, Signal> }) {
   const [now, setNow] = useState(Date.now);
+  const [count, setCount] = useState<number | null>(null);
+  const [countError, setCountError] = useState(false);
+  const [exportError, setExportError] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  // Mảng rows đổi khi đọc xong sự kiện M5/seed, không đếm lại theo đồng hồ UI.
+  useEffect(() => {
+    let active = true;
+    idbCount(SHADOW_STORE).then(n => {
+      if (active) { setCount(n); setCountError(false); }
+    }).catch(() => {
+      if (active) { setCount(null); setCountError(true); }
+    });
+    return () => { active = false; };
+  }, [rows]);
+
+  async function download() {
+    if (exporting) return;
+    setExporting(true);
+    setExportError(false);
+    try {
+      const result = await exportM5Shadow();
+      setCount(result.count);
+      setCountError(false);
+      const link = document.createElement('a');
+      const url = URL.createObjectURL(result.blob);
+      try {
+        link.href = url;
+        link.download = result.filename;
+        document.body.appendChild(link);
+        link.click();
+      } finally {
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      }
+    } catch {
+      setExportError(true);
+    } finally {
+      setExporting(false);
+    }
+  }
+
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 10_000);
     return () => window.clearInterval(timer);
   }, []);
   return (
     <section className="glass-panel p-3 mt-3 text-xs text-slate-300">
-      <h3 className="font-bold text-sky-300">M5 SHADOW · Không tham gia quyết định giao dịch</h3>
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="mr-auto font-bold text-sky-300">M5 SHADOW · Không tham gia quyết định giao dịch</h3>
+        <span className="tabular-nums">{count === null ? '—' : count.toLocaleString('vi-VN')} bản ghi</span>
+        <button type="button" disabled={exporting} onClick={download}
+          className="rounded border border-sky-700 px-2 py-1 text-sky-300 hover:bg-sky-950 disabled:opacity-50">
+          {exporting ? 'Đang xuất…' : 'Tải JSONL'}
+        </button>
+      </div>
+      {countError && <p role="alert" className="text-rose-300">Không đếm được bản ghi M5 trong IndexedDB.</p>}
+      {exportError && <p role="alert" className="text-rose-300">Không tải được log M5. Hãy thử lại hoặc kiểm tra IndexedDB và quyền tải tệp.</p>}
       <p className="mt-1 text-slate-400">So sánh khi thấy nến đóng. Khi thiếu điểm shadow, cột Live hiện điểm hiện tại. TD cập nhật 30 phút, stale sau 5 phút.
         ≈ H/L xấp xỉ. XAG cần ≥{MIN_TICKS} mẫu/nến. Cần 60 nến liên tiếp.</p>
       {error && <p role="alert" className="text-rose-300">Lỗi đọc hoặc ghi shadow. Kiểm tra IndexedDB và dung lượng trống.</p>}

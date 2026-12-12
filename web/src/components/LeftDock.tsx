@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { AccountState, MarketContextState, Asset } from '../types';
 import { ShieldCheck, ShieldAlert, Clock, Calculator, Send, AlertTriangle, X, Wallet } from 'lucide-react';
 import { evalSessions } from '../lib/sessions';
-import { CAPITAL_PRESETS, fmtUsd } from '../lib/account';
+import { CAPITAL_PRESETS, fmtUsd, usdPerPipPerLot } from '../lib/account';
 
 interface LeftDockProps {
   isOpen: boolean;
@@ -36,7 +36,7 @@ export const LeftDock: React.FC<LeftDockProps> = ({
 
   // Calculate suggested lot
   const riskAmount = account.equity * (account.riskPct / 100);
-  const pointValue = selectedAsset.symbol === 'XAGUSD' ? 50 : selectedAsset.category === 'Metals' ? 1.0 : 10.0;
+  const pointValue = usdPerPipPerLot(selectedAsset.symbol, selectedAsset.price);
   const calculatedLot = Math.max(0.01, Number(((riskAmount / (slPoints * pointValue))).toFixed(2)));
 
   const timerMin = Math.floor(marketContext.candleRemainingSec / 60);
