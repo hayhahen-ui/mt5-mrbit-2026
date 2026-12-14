@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="forex90-view" content="readonly">
+  <title>Forex90 · Đối chiếu server</title>
+  <link rel="stylesheet" href="/assets/forex90.css">
+  <script type="module" src="/assets/forex90.mjs"></script>
+</head>
+<body>
+<main>
+  <header><p class="tag">STAGING · CHỈ ĐỌC</p><h1>Forex90 · Bộ quét server</h1>
+  <p>Không gửi Telegram, không quản lý lệnh. Trình duyệt chỉ đọc kết quả từ server.</p></header>
+  <section aria-labelledby="health-heading"><h2 id="health-heading">Trạng thái lần quét</h2>
+    <p id="status" role="status">Đang chờ bộ quét server…</p>
+    <dl><dt>Chế độ</dt><dd id="mode">—</dd><dt>Vòng quét</dt><dd id="sequence">—</dd><dt>Server chốt kết quả</dt><dd id="generated">—</dd></dl>
+    <ul id="reasons"></ul>
+  </section>
+  <section aria-labelledby="quotes-heading"><h2 id="quotes-heading">Giá nhận tại server</h2>
+    <p>Dữ liệu hiển thị không đồng nghĩa đủ điều kiện tạo tín hiệu.</p>
+    <div class="scroll"><table><thead><tr><th>Mã</th><th>Giá</th><th>Nguồn</th><th>Giờ nguồn</th><th>Giờ nhận</th></tr></thead><tbody id="quotes"></tbody></table></div>
+  </section>
+  <section aria-labelledby="results-heading"><h2 id="results-heading">Quyết định từ server</h2>
+    <ul id="signals"></ul><ul id="trace"></ul>
+  </section>
+  <noscript>Cần JavaScript để đọc trạng thái server.</noscript>
+</main>
+</body>
+</html>
