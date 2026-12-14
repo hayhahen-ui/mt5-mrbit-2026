@@ -44,3 +44,11 @@ Tại commit Wave E, lệnh sau trả 0 dòng và mã thoát 1 trên cả hai c�
 ```sh
 git grep -nE 'SCORE_XAUUSD|SCORE_EURUSD|INITIAL_SIGNALS' -- src/ web/src/
 ```
+
+## Forex90 Phase 1 · nhánh thử ngoại tuyến (14/12/2026)
+
+- Base `af40e276e908c3fe1e0c30d556e2b0f705010ced`. Chỉ dùng nhánh `forex90/staging-phase1`, không merge cấu hình thử vào `main`.
+- Kiểm thử bản ghép: **263/263**, 23 tệp theo lệnh T ở trên (160 `node:test` + 103 ca tự tổng kết). `web` TypeScript không lỗi; build `npm run build -- --mode forex90-staging` đạt.
+- Audit độc lập GPT‑6.3 Astra đối chiếu bốn nhóm hồi quy đã sửa (cửa sổ tin của Kaizen, lịch tuần cũ, luật lỗi, tick trùng/giờ nguồn). 33 ca audit riêng là tập con, không cộng vào tổng.
+- HTML local SHA‑256 `36da8c9ac2c3b0f36c5a1051be6d46d12aaac17daefbc20ceed39ee4931d6bb8`; bundle local `index-BptW4vCl.js` SHA‑256 `23cdac9c633ae8e46fcefc2844ffdd5cc016d5e4cd6a4ab79d26d6b3bc4c43b6`. Meta CSP đứng trước script; build thường và build thử có biến `VITE_*` bị chặn.
+- **Chưa kiểm chứng:** triển khai Render, phiên thị trường thật, độ phủ lịch gốc, Telegram, vị thế, đồng bộ Production. Kết quả trên chỉ chứng minh bản thử ngoại tuyến cục bộ.

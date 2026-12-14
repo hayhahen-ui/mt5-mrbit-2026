@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CandlestickChart, ExternalLink, Calendar, AlertTriangle } from 'lucide-react';
 import { Asset, JournalEntry, NewsEvent } from '../types';
 import { currenciesForSymbol, ffMarketUrl, newsForSymbol } from '../lib/symbolNews';
+import { isCalendarSnapshotVerified, isNewsInWindow } from '../lib/news';
 
 interface ChartPanelProps {
   assets: Asset[];
@@ -105,6 +106,14 @@ const IMPACT_STYLE: Record<string, string> = {
 };
 
 const SymbolNewsPanel: React.FC<{ symbol: string; news: NewsEvent[] }> = ({ symbol, news }) => {
+  const [, setClock] = React.useState(0);
+  React.useEffect(() => {
+    const id = window.setInterval(() => setClock(n => n + 1), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const currentTime = Date.now();
+  const isHighInWindow = (e: NewsEvent) => e.impact === 'HIGH' && isNewsInWindow(e, currentTime);
+  const verified = isCalendarSnapshotVerified(news, currentTime);
   const curs = currenciesForSymbol(symbol);
   const items = newsForSymbol(news, symbol, 25);
   const ffUrl = ffMarketUrl(symbol);
@@ -131,8 +140,8 @@ const SymbolNewsPanel: React.FC<{ symbol: string; news: NewsEvent[] }> = ({ symb
       ) : (
         <div className="max-h-72 overflow-y-auto space-y-1.5">
           {items.map((e) => (
-            <div key={e.id} className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border text-[11px] ${e.inWindow && e.impact === 'HIGH' ? 'bg-rose-950/40 border-rose-800' : 'bg-[#0b0f19] border-[#1e2b48]'}`}>
-              {e.inWindow && e.impact === 'HIGH' && <AlertTriangle size={12} className="text-rose-400 shrink-0" />}
+            <div key={e.id} className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border text-[11px] ${isHighInWindow(e) ? 'bg-rose-950/40 border-rose-800' : 'bg-[#0b0f19] border-[#1e2b48]'}`}>
+              {isHighInWindow(e) && <AlertTriangle size={12} className="text-rose-400 shrink-0" />}
               <span className="font-mono text-slate-400 whitespace-nowrap w-24">{e.time}</span>
               <span className="font-mono font-bold text-sky-300 w-10">{e.currency}</span>
               <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${IMPACT_STYLE[e.impact]}`}>{e.impact}</span>
@@ -147,7 +156,7 @@ const SymbolNewsPanel: React.FC<{ symbol: string; news: NewsEvent[] }> = ({ symb
         </div>
       )}
       <div className="text-[10px] text-slate-500 font-mono">
-        Nguồn: ForexFactory calendar qua /api/ff-calendar · Lọc đúng tiền tệ của #{symbol} để không bị pha loãng bởi tin chung.
+        {verified ? 'Lịch ForexFactory đã đọc' : 'Lịch chưa xác minh hiện tại (có thể chỉ là bản lưu hoặc mẫu)'} · Lọc theo tiền tệ của #{symbol}.
       </div>
     </div>
   );

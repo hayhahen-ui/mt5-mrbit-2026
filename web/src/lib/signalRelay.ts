@@ -21,9 +21,8 @@ const RELAY_URL =
   (import.meta as any).env?.VITE_SIGNAL_RELAY_URL ||
   'https://bot-tele-2026.vercel.app/api/signal-relay';
 const RELAY_KEY: string = (import.meta as any).env?.VITE_SIGNAL_KEY || '';
-const MIN_SCORE_PCT: number = Number(
-  (import.meta as any).env?.VITE_SIGNAL_MIN_SCORE || 80
-);
+const envMinScore = Number((import.meta as any).env?.VITE_SIGNAL_MIN_SCORE || 80);
+const MIN_SCORE_PCT = Number.isFinite(envMinScore) && envMinScore >= 0 && envMinScore <= 100 ? envMinScore : 80;
 const DEDUPE_MS = 30 * 60 * 1000;
 const LS_KEY = 'nexus_signal_relay_sent_v1';
 
@@ -34,14 +33,21 @@ function scorePct(signal: Signal): number {
   return Math.round((totalScore(factors) / max) * 100);
 }
 
+const evaluated = new Map<string, number>();
+
 function alreadySent(key: string): boolean {
+  const now = Date.now();
+  const inMemory = evaluated.get(key);
+  if (inMemory !== undefined && now - inMemory < DEDUPE_MS) return true;
+  // A storage failure must not permit duplicate attempts within the tab.
+  for (const [id, at] of evaluated) if (now - at >= DEDUPE_MS) evaluated.delete(id);
+  evaluated.set(key, now);
   try {
     const raw = localStorage.getItem(LS_KEY);
     const map: Record<string, number> = raw ? JSON.parse(raw) : {};
-    const last = map[key] || 0;
-    if (Date.now() - last < DEDUPE_MS) return true;
-    map[key] = Date.now();
-    // don dep: chi giu toi da 100 khoa gan nhat
+    const last = map[key];
+    if (typeof last === 'number' && now - last < DEDUPE_MS) return true;
+    map[key] = now;
     const entries = Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, 100);
     localStorage.setItem(LS_KEY, JSON.stringify(Object.fromEntries(entries)));
     return false;
@@ -54,12 +60,12 @@ function alreadySent(key: string): boolean {
  * Gọi sau khi một tín hiệu mới được sinh. Fire-and-forget: mọi lỗi đều nuốt
  * im lặng để không ảnh hưởng luồng tính tín hiệu của cockpit.
  */
-export function maybeRelaySignal(signal: Signal): void {
+export function maybeRelaySignal(signal: Signal, allowed: boolean): void {
   try {
-    if (!RELAY_KEY) return; // chua cau hinh khoa -> tat relay
+    if (!allowed || !RELAY_KEY) return; // chua cau hinh khoa -> tat relay
     if (!signal || signal.direction === 'FLAT') return;
     const pct = scorePct(signal);
-    if (pct < MIN_SCORE_PCT) return;
+    if (!Number.isFinite(pct) || pct < MIN_SCORE_PCT) return;
     const dedupeKey = `${signal.symbol}|${signal.direction}|${signal.engine}`;
     if (alreadySent(dedupeKey)) return;
 

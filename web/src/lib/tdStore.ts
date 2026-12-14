@@ -4,6 +4,7 @@
  */
 import { TdCandle } from './twelvedata';
 import type { Quote } from '../types';
+import { TD_BAR_MS, tdCandleSourceTime } from './quoteFreshness';
 
 const KEY = 'nexuspilot-td-candles-v1';
 
@@ -12,6 +13,7 @@ export interface TdCache {
   candles: Record<string, TdCandle[]>;
   // Chỉ đánh dấu từng mã sau lần fetch UTC đầu tiên. Không tin timestamp Exchange cũ.
   utcAsOf?: Record<string, number>;
+  receivedAt?: Record<string, number>;
 }
 
 // Ghép đúng thời điểm mở nến. H/L xấp xỉ vì cực trị hai cặp có thể khác thời điểm.
@@ -35,11 +37,21 @@ export function pickEurgbpQuote(erQuote: Quote, cache: TdCache | null, now: numb
   for (const bar of crossBars(eur, gbp)) {
     if (!latest || bar.t > latest.t) latest = bar;
   }
-  if (!latest || latest.t > now || now - (latest.t + 300_000) > 35 * 60_000) return erQuote;
+  if (!latest || latest.t > now || now - (latest.t + TD_BAR_MS) > 35 * 60_000) return erQuote;
+  const eurRequestAt = cache?.utcAsOf?.EURUSD;
+  const gbpRequestAt = cache?.utcAsOf?.GBPUSD;
+  if (typeof eurRequestAt !== 'number' || typeof gbpRequestAt !== 'number'
+      || eurRequestAt > now || gbpRequestAt > now) return erQuote;
+  const sourceAt = tdCandleSourceTime(latest.t, Math.min(eurRequestAt, gbpRequestAt));
+  if (sourceAt === undefined) return erQuote;
+  const eurReceivedAt = cache?.receivedAt?.EURUSD;
+  const gbpReceivedAt = cache?.receivedAt?.GBPUSD;
+  const receivedAt = typeof eurReceivedAt === 'number' && typeof gbpReceivedAt === 'number'
+    ? Math.max(eurReceivedAt, gbpReceivedAt) : undefined;
   const price = Number(latest.c.toFixed(5));
   if (!Number.isFinite(price) || price <= 0) return erQuote;
   return { symbol: 'EURGBP', price, change24h: 0, source: 'LIVE',
-    sourceName: 'TwelveData EURUSD/GBPUSD', updatedAt: now };
+    sourceName: 'TwelveData EURUSD/GBPUSD', updatedAt: sourceAt, sourceAt, receivedAt };
 }
 
 export function getTdCache(): TdCache | null {
@@ -52,14 +64,14 @@ export function getTdCache(): TdCache | null {
   } catch { return null; }
 }
 
-export function setTdCache(candles: Record<string, TdCandle[]>, utcAsOf: Record<string, number> = {}) {
+export function setTdCache(candles: Record<string, TdCandle[]>, utcAsOf: Record<string, number> = {}, receivedAt?: Record<string, number>) {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), candles, utcAsOf }));
+    localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), candles, utcAsOf, receivedAt }));
   } catch { /* noop */ }
 }
 
 /** Merge thêm nến mới vào cache (dedupe theo timestamp). */
-export function mergeTdCandles(symbol: string, fresh: TdCandle[], keep = 288, requestedAt = Date.now()): TdCandle[] {
+export function mergeTdCandles(symbol: string, fresh: TdCandle[], keep = 288, requestedAt = Date.now(), receivedAt = Date.now()): TdCandle[] {
   const cache = getTdCache();
   const utcAsOf = cache?.utcAsOf || {};
   const previous = utcAsOf[symbol] ?? 0;
@@ -67,11 +79,12 @@ export function mergeTdCandles(symbol: string, fresh: TdCandle[], keep = 288, re
   // Nến đang chạy ở lần đọc trước không tự trở thành nến đã chốt khi đồng hồ chạy qua biên.
   const merged = new Map<number, TdCandle>();
   for (const c of cache?.candles[symbol] || []) {
-    if (c.t + 300_000 <= previous) merged.set(c.t, c);
+    if (c.t + TD_BAR_MS <= previous) merged.set(c.t, c);
   }
   for (const c of fresh) merged.set(c.t, c);
   const out = [...merged.values()].sort((a, b) => a.t - b.t).slice(-keep);
-  setTdCache({ ...cache?.candles, [symbol]: out }, { ...utcAsOf, [symbol]: requestedAt });
+  setTdCache({ ...cache?.candles, [symbol]: out }, { ...utcAsOf, [symbol]: requestedAt },
+    { ...cache?.receivedAt, [symbol]: receivedAt });
   return out;
 }
 

@@ -1,3 +1,6 @@
+import type { Quote } from '../types';
+import { isFreshLiveQuote, quoteIsOutOfOrder, validReceiptOrder } from './quoteFreshness';
+
 /**
  * quoteGuard.ts — Lưới lọc "tick ảo" (bad-tick guard).
  * Vấn đề thật (10/10/2026): Gold-API thoáng trả giá stale 2652.4 thay vì 4195.6
@@ -79,4 +82,20 @@ export function resetGuardStats(): void {
   rejectedCount = 0;
   rejectedLog.length = 0;
   pending.clear();
+}
+
+/** One observation per symbol/provider clock, even when a gap was rejected.
+ * Display-only prices cannot count as or reset LIVE gap confirmations. */
+export function acceptProviderQuote(q: Quote, seen: Record<string, Quote>, baseline: number, now: number): boolean {
+  if (q.source === 'OFFLINE' || !Number.isFinite(q.price) || q.price <= 0 || !validReceiptOrder(q, now)) return false;
+  if (q.sourceAt !== undefined && (!Number.isFinite(q.sourceAt) || q.sourceAt <= 0 || q.sourceAt > now)) return false;
+  const key = q.symbol + ':' + q.sourceName;
+  const prior = seen[key];
+  if (quoteIsOutOfOrder(q, prior)) return false;
+  if (q.source === 'LIVE' && q.sourceAt !== undefined && prior?.sourceAt === q.sourceAt) return false;
+  seen[key] = q;
+  if (isFreshLiveQuote(q, now)) return guardQuote(q.symbol, q.price, baseline).accept;
+  // A daily/stale price can still be displayed if it passes the normal jump
+  // threshold. Never build consensus from old data.
+  return !(baseline > 0) || Math.abs(q.price - baseline) / baseline <= (MAX_JUMP[categoryOf(q.symbol)] ?? 0.02);
 }

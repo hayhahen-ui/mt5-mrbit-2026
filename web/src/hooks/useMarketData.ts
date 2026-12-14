@@ -10,16 +10,20 @@ import { getGhPat, ghAutoSync, ghSyncNow, ghSyncStatus } from '../lib/ghSync';
 import { migrateKaizenToIdb } from '../lib/kaizen';
 import { migrateNeuralToIdb } from '../lib/neural/repository';
 import { recordPricePoints } from '../lib/priceHistory';
-import { fetchEconomicCalendar, getNewsSourceName } from '../lib/news';
+import { fetchEconomicCalendar, getNewsSourceName, isCalendarSnapshotVerified } from '../lib/news';
 import { PriceHistory, evaluateSignal } from '../lib/signalEngine';
 import { getEngineToggles } from '../lib/engines';
-import { guardQuote } from '../lib/quoteGuard';
+import { acceptProviderQuote } from '../lib/quoteGuard';
 import { observeCandidate } from '../lib/neural/observer';
 import { recordPrices, seedPoints, HEATMAP_SYMBOLS } from '../lib/priceHistory';
 import { maybeForexSnapshot } from '../lib/forexJournal';
 import { totalScore } from '../lib/scoring';
 import { freshVerifyQuote, noteVerifyVisibility, recordVerify, verifyOnQuote } from '../lib/verifyStore';
 import { maybeRelaySignal } from '../lib/signalRelay';
+import { assessSignalSafety } from '../lib/signalSafety';
+import { getSignalKnowledge, isSignalKnowledgeReady, refreshSignalKnowledge } from '../lib/signalKnowledge';
+import { marketClosed } from '../lib/sessions';
+import { isFreshLiveQuote, isNewFreshLiveQuote, quoteIsOutOfOrder, tdCandleSourceTime } from '../lib/quoteFreshness';
 import { fetchFredSnapshotOnline, snapshotToSeries } from '../lib/research/fredStore';
 import { fetchAllFred } from '../lib/research/fred';
 import { computeMacroOnly } from '../lib/research/directionScore';
@@ -100,8 +104,14 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
 
   const newsRef = useRef<NewsEvent[]>([]);
   const historyRef = useRef(new PriceHistory());
-  /** Giá forex mới nhất từ TwelveData { sym: { price, at } } */
-  const tdRef = useRef<Record<string, { price: number; at: number }>>({});
+  // Keep quote source time distinct from the browser's actual response receipt.
+  const tdRef = useRef<Record<string, { price: number; sourceAt: number; receivedAt: number }>>({});
+  const providerWatermarks = useRef<Record<string, Quote>>({});
+  const sourceWatermarks = useRef<Record<string, number>>({});
+  const relayWatermarks = useRef<Record<string, number>>({});
+  // Preserve the original plan across temporary feed gaps (do not reset FOMO).
+  const plansRef = useRef<Record<string, Signal>>({});
+  useEffect(() => { void refreshSignalKnowledge(); }, []);
   const [shadow] = useState(() => createM5Shadow());
   const [shadowView, setShadowView] = useState({ rows: [] as ShadowStatus[], error: false });
   const [shadowBatch, setShadowBatch] = useState<Record<string, Quote> | null>(null);
@@ -114,7 +124,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
     shadow.observe(shadowBatch, tdRevision.current, getTdCache, (symbol, now) => {
       const signal = state.signals[symbol];
       const baseLive = signal?.baseScore ?? null;
-      const seed = tdRef.current[symbol]?.at;
+      const seed = tdRef.current[symbol]?.receivedAt;
       const macro = macroCache?.[symbol];
       return {
         dirLive: signal?.direction ?? null, baseLive,
@@ -132,15 +142,18 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
     return () => { active = false; };
   }, [shadow, shadowBatch, state.signals]);
 
-  /** Ghi đè quote forex bằng giá TwelveData nếu còn tươi (<45'). */
+  /** Prefer a recently observed TwelveData quote over the daily reference.
+   * The 45' selection window is not trading eligibility; consumers gate by source age.
+   */
   const tdOverride = (quotes: Record<string, Quote>): Record<string, Quote> => {
     const now = Date.now();
     for (const sym of TD_QUOTE_LIST) {
       const q = tdRef.current[sym];
-      if (q && now - q.at < 45 * 60_000) {
+      if (q && now - q.receivedAt < 45 * 60_000) {
         quotes[sym] = {
           symbol: sym, price: q.price, change24h: 0,
-          source: 'LIVE' as const, sourceName: 'TwelveData', updatedAt: now,
+          source: 'LIVE' as const, sourceName: 'TwelveData', updatedAt: q.sourceAt,
+          sourceAt: q.sourceAt, receivedAt: q.receivedAt,
         };
       }
     }
@@ -160,16 +173,30 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
       try {
         const requestedAt = Date.now();
         const candles = await tdCandles(sym, 96);
+        const receivedAt = Date.now();
         if (candles.length >= 5) {
-          mergeTdCandles(sym, candles, 288, requestedAt);
-          tdRevision.current++;
-          recordPricePoints(sym, candles.map((c) => ({ t: c.t, p: c.c })));
-          const closes = candles.map((c) => c.c);
-          historyRef.current.seed(sym, closes, candles.map(c => c.t));
           const last = candles[candles.length - 1];
-          tdRef.current[sym] = { price: last.c, at: Date.now() };
-          clearTdError(sym);
-          ok = true;
+          const sourceAt = tdCandleSourceTime(last.t, requestedAt);
+          if (sourceAt === undefined || !Number.isFinite(last.c) || last.c <= 0) {
+            throw new Error('Nến không có giá hoặc giờ nguồn hợp lệ.');
+          }
+          const prior = tdRef.current[sym];
+          if (sourceAt > receivedAt || quoteIsOutOfOrder({ sourceAt, receivedAt }, prior)) {
+            throw new Error('Nến đến sai thứ tự thời gian nguồn.');
+          }
+          // A re-read of the same upstream observation cannot re-seed history.
+          if (prior?.sourceAt === sourceAt) {
+            clearTdError(sym);
+          } else {
+            mergeTdCandles(sym, candles, 288, requestedAt, receivedAt);
+            tdRevision.current++;
+            recordPricePoints(sym, candles.map((c) => ({ t: c.t, p: c.c })));
+            const closes = candles.map((c) => c.c);
+            historyRef.current.seed(sym, closes, candles.map(c => c.t));
+            tdRef.current[sym] = { price: last.c, sourceAt, receivedAt };
+            clearTdError(sym);
+            ok = true;
+          }
         }
       } catch (e) {
         recordTdError(sym, e instanceof Error ? e.message : 'lỗi không rõ');
@@ -193,15 +220,25 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
   const applyQuotes = useCallback(
     (quotes: Record<string, Quote>, news: NewsEvent[]) => {
       const history = historyRef.current;
-      const today = new Date().toISOString().slice(0, 10);
+      const assessedAt = Date.now();
+      void refreshSignalKnowledge();
+      const today = new Date(assessedAt).toISOString().slice(0, 10);
 
       // LƯỚI LỌC TICK ẢO: mọi quote qua guardQuote trước khi vào giá/heatmap/engine.
       // Tick nhảy quá ngưỡng (vd Gold-API trả giá stale) bị từ chối, giữ giá cũ.
       const clean: typeof quotes = {};
+      const newSources = new Set<string>();
       for (const [sym, q] of Object.entries(quotes)) {
-        if (!q || q.source === 'OFFLINE' || !Number.isFinite(q.price) || q.price <= 0) continue;
-        const g = guardQuote(sym, q.price, lastPriceRef.current[sym] || 0);
-        if (g.accept) clean[sym] = q;
+        if (!q || q.symbol !== sym ||
+            !acceptProviderQuote(q, providerWatermarks.current, lastPriceRef.current[sym] || 0, assessedAt)) continue;
+        clean[sym] = q;
+        if (isNewFreshLiveQuote(q, sourceWatermarks.current[sym], assessedAt)) {
+          sourceWatermarks.current[sym] = q.sourceAt;
+          newSources.add(sym);
+          // Commit history once per accepted source, never inside a React updater.
+          lastPriceRef.current[sym] = q.price;
+          history.push(sym, q.price, q.sourceAt);
+        }
       }
 
       // Also close expired windows when the poll failed or every tick was rejected.
@@ -213,15 +250,17 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
       try {
         const realPrices: Record<string, number> = {};
         for (const [sym, q] of Object.entries(clean)) {
-          if (q && q.source !== 'OFFLINE' && Number.isFinite(q.price) && q.price > 0) {
+          if (newSources.has(sym)) {
             realPrices[sym] = q.price;
           }
         }
-        recordPrices(realPrices);
-        const highNews = (news || []).filter((e) => e.impact === 'HIGH');
-        const newsHigh = highNews.length;
-        const newsTop = highNews.slice(0, 12).map((e) => `${e.currency} ${e.title}`);
-        maybeForexSnapshot(realPrices, newsHigh, newsTop, ghSyncStatus());
+        if (Object.keys(realPrices).length) {
+          recordPrices(realPrices);
+          const highNews = news.filter((e) => e.impact === 'HIGH');
+          const newsHigh = highNews.length;
+          const newsTop = highNews.slice(0, 12).map((e) => `${e.currency} ${e.title}`);
+          maybeForexSnapshot(realPrices, newsHigh, newsTop, ghSyncStatus());
+        }
       } catch { /* không để journal làm hỏng luồng giá */ }
 
       setState((prev) => {
@@ -231,15 +270,14 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
           let change24h = a.change24h;
           let source: DataSource = a.dataSource || 'OFFLINE';
           let sourceName = a.sourceName || '—';
-          // updatedAt chỉ cập nhật khi có quote thật — làm tín hiệu "giá tươi",
-          // để engine tự đóng lệnh không chạy trên giá mock lúc mới tải trang (fix F5 tự đóng lệnh)
-          let updatedAt = a.updatedAt || 0;
+          let { sourceAt, receivedAt } = a;
 
           if (q) {
             price = q.price;
             source = q.source;
             sourceName = q.sourceName;
-            updatedAt = Date.now();
+            sourceAt = q.sourceAt;
+            receivedAt = q.receivedAt;
             // % 24h: ưu tiên nguồn có sẵn, nếu không thì tính từ giá mở đầu ngày đã thấy
             if (q.change24h !== 0) {
               change24h = q.change24h;
@@ -249,13 +287,11 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
               const open = dayOpenRef.current[a.symbol].open;
               change24h = open > 0 ? Number((((price - open) / open) * 100).toFixed(2)) : 0;
             }
-            // Chỉ quote live vượt lưới lọc mới được làm mốc cho guard —
-            // giá mock/OFFLINE không bao giờ thành baseline.
-            if (price > 0) lastPriceRef.current[a.symbol] = price;
-            history.push(a.symbol, price);
+
           }
 
-          return { ...a, price, change24h, dataSource: source, sourceName, updatedAt, warmup: history.warmup(a.symbol) };
+          return { ...a, price, change24h, dataSource: source, sourceName, updatedAt: sourceAt,
+            sourceAt, receivedAt, warmup: history.warmup(a.symbol) };
         });
 
         // Engine đánh giá lại toàn bộ (lấy điểm vĩ mô 1 lần cho tất cả mã)
@@ -264,12 +300,12 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
         const macroScores = getMacroScoresSync();
         const nextAssets = assets.map((a) => {
           // Lịch sử warmup chưa xác nhận giá hiện tại.
-          if (a.dataSource === 'OFFLINE') return { ...a, signalDir: 'FLAT' as const, quality: 'Q2' as const };
+          if (!isFreshLiveQuote(a, assessedAt)) return { ...a, signalDir: 'FLAT' as const, quality: 'Q2' as const };
           const macro = macroScores[a.symbol];
           const { signal, snapshot, rawFeatures } = evaluateSignal(
             {
               asset: a,
-              previousSignal: prev.signals[a.symbol],
+              previousSignal: plansRef.current[a.symbol],
               price: a.price,
               change24h: a.change24h,
               dataSource: a.dataSource || 'OFFLINE',
@@ -286,7 +322,17 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
           snapshots[a.symbol] = snapshot;
           if (signal) {
             signals[a.symbol] = signal;
-            maybeRelaySignal(signal);
+            plansRef.current[a.symbol] = signal;
+            // A replayed quote, another symbol's tick, or a repeated React updater
+            // cannot trigger a new relay attempt for this source observation.
+            if (newSources.has(a.symbol) && isNewFreshLiveQuote(a, relayWatermarks.current[a.symbol], assessedAt)) {
+              relayWatermarks.current[a.symbol] = a.sourceAt;
+              maybeRelaySignal(signal, assessSignalSafety({
+                signal, asset: a, news, calendarStatus: isCalendarSnapshotVerified(news, assessedAt) ? 'live' : 'stale',
+                snapshot, knowledge: getSignalKnowledge(), knowledgeReady: isSignalKnowledgeReady(),
+                marketOpen: !marketClosed(), now: assessedAt,
+              }).allowed);
+            }
             if (freshVerifyQuote(clean[a.symbol], Date.now())) recordVerify(signal);
 
             // Neural shadow: quan sát ứng viên, không can thiệp quyết định (skill §5)
@@ -312,7 +358,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
                   provenance: {
                     source: a.sourceName || '—',
                     asOf: new Date().toISOString(),
-                    availableAt: new Date(a.updatedAt || Date.now()).toISOString(),
+                    availableAt: new Date(a.receivedAt ?? assessedAt).toISOString(),
                     warmup: snapshot.warmup,
                   },
                   dataOrigin: 'live_observed',
@@ -327,6 +373,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
               quality: signal.quality,
             };
           }
+          delete plansRef.current[a.symbol];
           return { ...a, signalDir: 'FLAT' as const, quality: 'Q2' as const };
         });
 

@@ -3,6 +3,7 @@ import { REFERENCE_SOURCES, VN_REGULATORY_NOTE, referenceSourcesPrompt } from '.
 import { NewsEvent } from '../../types';
 import { Calendar, AlertCircle, Clock, Radio } from 'lucide-react';
 import { AiAsk } from '../AiAsk';
+import { isCalendarSnapshotVerified, isNewsInWindow } from '../../lib/news';
 
 interface NewsTabProps {
   newsEvents: NewsEvent[];
@@ -10,7 +11,15 @@ interface NewsTabProps {
 }
 
 export const NewsTab: React.FC<NewsTabProps> = ({ newsEvents, newsSource }) => {
-  const inWindowCount = newsEvents.filter((e) => e.inWindow && e.impact === 'HIGH').length;
+  const [, setClock] = React.useState(0);
+  React.useEffect(() => {
+    const id = window.setInterval(() => setClock(n => n + 1), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const currentTime = Date.now();
+  const isHighInWindow = (e: NewsEvent) => e.impact === 'HIGH' && isNewsInWindow(e, currentTime);
+  const inWindowCount = newsEvents.filter(isHighInWindow).length;
+  const verified = isCalendarSnapshotVerified(newsEvents, currentTime);
   return (
     <div className="space-y-4">
       {/* News Window Alert */}
@@ -20,16 +29,17 @@ export const NewsTab: React.FC<NewsTabProps> = ({ newsEvents, newsSource }) => {
           <div>
             <div className="text-xs font-bold text-slate-200">CỬA SỔ LỌC TIN KINH TẾ (NEWS WINDOW GUARD)</div>
             <div className="text-[11px] text-slate-400">
-              Tự động chặn tín hiệu trước 30 phút và sau 15 phút khi có tin đỏ (High Impact) — tính bằng giờ thật.
+              Tự động chặn tín hiệu trước và sau 30 phút khi có tin đỏ (High Impact) — tính bằng giờ thật.
             </div>
           </div>
         </div>
         <span className={`text-xs font-mono px-2.5 py-1 rounded font-bold border ${
           inWindowCount > 0
             ? 'bg-rose-950 text-rose-400 border-rose-800'
-            : 'bg-emerald-950 text-emerald-400 border-emerald-800'
+            : verified ? 'bg-emerald-950 text-emerald-400 border-emerald-800'
+              : 'bg-amber-950 text-amber-300 border-amber-800'
         }`}>
-          {inWindowCount > 0 ? `⛔ ${inWindowCount} TIN HIGH TRONG CỬA SỔ` : 'CỬA SỔ AN TOÀN'}
+          {inWindowCount > 0 ? `⛔ ${inWindowCount} TIN HIGH TRONG CỬA SỔ` : verified ? 'KHÔNG CÓ TIN HIGH TRONG CỬA SỔ' : 'CHƯA XÁC MINH LỊCH TIN'}
         </span>
       </div>
 
@@ -43,15 +53,15 @@ export const NewsTab: React.FC<NewsTabProps> = ({ newsEvents, newsSource }) => {
           <div className="flex items-center gap-2">
             <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#17223b] text-sky-400 border border-[#243356] flex items-center gap-1">
               <Radio size={11} />
-              Nguồn: {newsSource || '…'}
+              Nguồn: {newsSource || '…'}{!verified ? ' · chưa xác minh hiện tại' : ''}
             </span>
             <span className="text-xs text-slate-400 font-mono">Giờ địa phương</span>
-            <AiAsk
+            {verified && <AiAsk
               buttonLabel="✨ AI TÓM TẮT TIN"
               buildPrompt={() => {
                 const highs = newsEvents.filter((e) => e.impact === 'HIGH');
                 const lines = highs.slice(0, 25).map(
-                  (e) => `- [${e.time}] ${e.currency} — ${e.title} (dự báo: ${e.forecast || '—'}, kỳ trước: ${e.previous || '—'})${e.inWindow ? ' ← TRONG CỬA SỔ' : ''}`
+                  (e) => `- [${e.time}] ${e.currency} — ${e.title} (dự báo: ${e.forecast || '—'}, kỳ trước: ${e.previous || '—'})${isNewsInWindow(e) ? ' ← TRONG CỬA SỔ' : ''}`
                 );
                 return [
                   `Tóm tắt lịch kinh tế tuần (nguồn: ${newsSource || 'ForexFactory'}), tập trung tin HIGH:`,
@@ -65,7 +75,7 @@ export const NewsTab: React.FC<NewsTabProps> = ({ newsEvents, newsSource }) => {
                 ].join('\n');
               }}
               systemPrompt="Bạn là trợ lý phân tích lịch kinh tế cho trader. Trả lời bằng tiếng Việt, ngắn gọn, dạng gạch đầu dòng."
-            />
+            />}
           </div>
         </div>
 
@@ -91,10 +101,10 @@ export const NewsTab: React.FC<NewsTabProps> = ({ newsEvents, newsSource }) => {
                 </tr>
               )}
               {newsEvents.map((evt) => (
-                <tr key={evt.id} className={`hover:bg-[#17223b]/40 ${evt.inWindow && evt.impact === 'HIGH' ? 'bg-rose-950/20' : ''}`}>
+                <tr key={evt.id} className={`hover:bg-[#17223b]/40 ${isHighInWindow(evt) ? 'bg-rose-950/20' : ''}`}>
                   <td className="py-3 text-slate-300 font-bold">
                     {evt.time}
-                    {evt.inWindow && evt.impact === 'HIGH' && (
+                    {isHighInWindow(evt) && (
                       <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold">TRONG CỬA SỔ</span>
                     )}
                   </td>

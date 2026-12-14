@@ -1,16 +1,17 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Asset, DataSource, Signal, MarketSnapshot } from '../../types';
+import { Asset, DataSource, Signal, MarketSnapshot, NewsEvent } from '../../types';
 import { Radar, ArrowUpRight, ArrowDownRight, ArrowUpDown, ChevronDown, ScanSearch, ShieldCheck, ShieldX, ShieldAlert } from 'lucide-react';
 import { totalScore, maxScore } from '../../lib/scoring';
 import { useDirectionScores, RESEARCH_SYMBOLS } from '../../lib/research/useDirectionScores';
 import { directionBadge } from '../../lib/research/directionScore';
-import { entryGate } from '../../lib/signalEngine';
-import { gateSignal, GateResult } from '../../lib/signalGate';
-import { KnowledgeEntry, loadKnowledge } from '../../lib/knowledge';
-import { fetchKnowledgeServer } from '../../lib/kaizenServer';
+import { assessSignalSafety } from '../../lib/signalSafety';
+import { getSignalKnowledge, isSignalKnowledgeReady } from '../../lib/signalKnowledge';
+import { isCalendarSnapshotVerified } from '../../lib/news';
+import { marketClosed } from '../../lib/sessions';
 
 interface RadarTabProps {
   assets: Asset[];
+  newsEvents: NewsEvent[];
   signals: Record<string, Signal>;
   snapshots: Record<string, MarketSnapshot>;
   selectedAsset: Asset;
@@ -40,7 +41,7 @@ function timeAgo(ts?: number): string {
   return `${Math.floor(m / 60)}h trước`;
 }
 
-export const RadarTab: React.FC<RadarTabProps> = ({ assets, signals, snapshots, selectedAsset, onSelectAsset }) => {
+export const RadarTab: React.FC<RadarTabProps> = ({ assets, signals, snapshots, selectedAsset, onSelectAsset, newsEvents }) => {
   const [sortKey, setSortKey] = useState<SortKey>('quality');
   const [catFilter, setCatFilter] = useState<CatFilter>('ALL');
   /** Mã đang mở chi tiết quét */
@@ -59,31 +60,14 @@ export const RadarTab: React.FC<RadarTabProps> = ({ assets, signals, snapshots, 
   const signalCount = assets.filter((a) => a.signalDir !== 'FLAT').length;
   const { scores: dirScores, fredLoaded } = useDirectionScores(signals);
 
-  /** Cổng RADAR (Phase C): tải kho kiến thức 1 lần, chấm từng tín hiệu */
-  const [knowledge, setKnowledge] = useState<KnowledgeEntry[]>(() => loadKnowledge());
+  const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    fetchKnowledgeServer().then((remote) => { if (remote) setKnowledge(remote); }).catch(() => {});
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
   }, []);
-  const vnHour = useMemo(() => {
-    try {
-      return Number(new Date().toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh', hour: 'numeric', hour12: false }));
-    } catch { return new Date().getHours(); }
-  }, []);
-  const gateOf = (asset: Asset, sig?: Signal): GateResult | null => {
-    if (asset.signalDir !== 'BUY' && asset.signalDir !== 'SELL') return null;
-    const snap = snapshots[asset.symbol];
-    return gateSignal(
-      {
-        symbol: asset.symbol,
-        direction: asset.signalDir,
-        verdict: sig?.verdict,
-        session: snap?.session,
-        newsHigh: (snap?.newsNear?.length || 0) > 0,
-        hour: vnHour,
-      },
-      knowledge
-    );
-  };
+  const calendarStatus = isCalendarSnapshotVerified(newsEvents, now) ? 'live' : 'stale';
+  const knowledge = getSignalKnowledge();
+  const marketOpen = !marketClosed(new Date(now));
 
   return (
     <div className="space-y-4">
@@ -142,11 +126,11 @@ export const RadarTab: React.FC<RadarTabProps> = ({ assets, signals, snapshots, 
             const factors = sig?.scoreBreakdown || pending || [];
             const sc = sig ? totalScore(sig.scoreBreakdown) : 0;
             const scMax = sig ? maxScore(sig.scoreBreakdown) : 0;
-            const entry = hasSignal && sig ? entryGate(sig, asset.price) : null;
-            const knowledgeGate = gateOf(asset, sig);
-            const gate = knowledgeGate && entry?.reasons.length
-              ? { ...knowledgeGate, pass: false, blocked: true, reasons: [...knowledgeGate.reasons, ...entry.reasons] }
-              : knowledgeGate;
+            const gate = hasSignal && sig ? assessSignalSafety({
+              signal: sig, asset, snapshot: snapshots[asset.symbol], news: newsEvents,
+              calendarStatus, knowledge, knowledgeReady: isSignalKnowledgeReady(now), marketOpen, now,
+            }) : null;
+            const entry = gate?.entry;
 
             return (
               <div
@@ -179,7 +163,7 @@ export const RadarTab: React.FC<RadarTabProps> = ({ assets, signals, snapshots, 
                     {src.label}
                   </span>
                   <span className="text-[9px] text-slate-500 font-mono" title={asset.sourceName}>
-                    {asset.sourceName || '—'} · {timeAgo(asset.updatedAt)}
+                    {asset.sourceName || '—'} · {timeAgo(asset.sourceAt)}
                   </span>
                   {warming && (
                     <span className="text-[9px] text-amber-400/80 font-mono" title="Đang thu thập mẫu giá cho engine">
@@ -233,17 +217,17 @@ export const RadarTab: React.FC<RadarTabProps> = ({ assets, signals, snapshots, 
                     </span>}
                     {gate && (
                       <span
-                        title={gate.blocked ? gate.reasons.join(' | ') : gate.warnings.length ? gate.warnings.join(' | ') : 'Qua cổng kiểm duyệt'}
+                        title={!gate.allowed ? gate.reasons.join(' | ') : gate.warnings.length ? gate.warnings.join(' | ') : 'Qua cổng kiểm duyệt'}
                         className={`flex items-center gap-1 font-bold px-1.5 py-0.5 rounded text-[10px] border ${
-                          gate.blocked
+                          !gate.allowed
                             ? 'bg-rose-950 text-rose-300 border-rose-800'
                             : gate.warnings.length
                               ? 'bg-amber-950 text-amber-300 border-amber-800'
                               : 'bg-emerald-950/50 text-emerald-500 border-emerald-900'
                         }`}
                       >
-                        {gate.blocked ? <ShieldX size={11} /> : gate.warnings.length ? <ShieldAlert size={11} /> : <ShieldCheck size={11} />}
-                        {gate.blocked ? 'CỔNG CHẶN' : gate.warnings.length ? 'CỔNG CẢNH BÁO' : 'QUA CỔNG'}
+                        {!gate.allowed ? <ShieldX size={11} /> : gate.warnings.length ? <ShieldAlert size={11} /> : <ShieldCheck size={11} />}
+                        {!gate.allowed ? 'CỔNG CHẶN' : gate.warnings.length ? 'CỔNG CẢNH BÁO' : 'QUA CỔNG'}
                       </span>
                     )}
                     <button
@@ -291,9 +275,9 @@ export const RadarTab: React.FC<RadarTabProps> = ({ assets, signals, snapshots, 
                         {sig.rationale && <span className="text-slate-500"> — {sig.rationale}</span>}
                       </div>
                     )}
-                    {gate && (gate.blocked || gate.warnings.length > 0) && (
-                      <div className={`text-[10px] p-2 rounded-lg border ${gate.blocked ? 'bg-rose-950/40 border-rose-800 text-rose-300' : 'bg-amber-950/40 border-amber-800 text-amber-300'}`}>
-                        <span className="font-bold">{gate.blocked ? '🚫 Cổng RADAR chặn tín hiệu này:' : '⚠️ Cổng RADAR cảnh báo:'}</span>
+                    {gate && (!gate.allowed || gate.warnings.length > 0) && (
+                      <div className={`text-[10px] p-2 rounded-lg border ${!gate.allowed ? 'bg-rose-950/40 border-rose-800 text-rose-300' : 'bg-amber-950/40 border-amber-800 text-amber-300'}`}>
+                        <span className="font-bold">{!gate.allowed ? '🚫 Cổng RADAR chặn tín hiệu này:' : '⚠️ Cổng RADAR cảnh báo:'}</span>
                         <ul className="list-disc ml-4 mt-1 space-y-0.5">
                           {[...gate.reasons, ...gate.warnings].map((r, i) => <li key={i}>{r}</li>)}
                         </ul>
@@ -332,7 +316,7 @@ export const RadarTab: React.FC<RadarTabProps> = ({ assets, signals, snapshots, 
                       </div>
                     )}
                     <div className="text-[10px] text-slate-500">
-                      Nguồn: <span className="font-mono">{asset.sourceName || '—'}</span> · Cập nhật {timeAgo(asset.updatedAt)}
+                      Nguồn: <span className="font-mono">{asset.sourceName || '—'}</span> · Cập nhật {timeAgo(asset.sourceAt)}
                     </div>
                   </div>
                 )}

@@ -122,7 +122,7 @@ export class PriceHistory {
     return Number.isFinite(span) && span >= 0 ? span / 1000 : null;
   }
 
-  push(symbol: string, price: number) {
+  push(symbol: string, price: number, observedAt = Date.now()) {
     const arr = this.map.get(symbol) || [];
     const last = arr[arr.length - 1];
     if (last === price) return; // không trùng lặp
@@ -130,7 +130,7 @@ export class PriceHistory {
     if (arr.length > MAX_HISTORY) arr.shift();
     this.map.set(symbol, arr);
     const ts = this.times.get(symbol) || [];
-    ts.push(Date.now());
+    ts.push(observedAt);
     if (ts.length > MAX_HISTORY) ts.shift();
     this.times.set(symbol, ts);
   }
@@ -178,17 +178,18 @@ export function pickEngine(rsiV: number, rocV: number): EngineId {
 export function evaluateSignal(
   input: EngineInput,
   history: PriceHistory,
-  logKaizen = true
+  logKaizen = true,
+  now = Date.now()
 ): { signal: Signal | null; snapshot: MarketSnapshot; rawFeatures: RawFeatureInputs } {
   const { asset, price, change24h, dataSource, sourceName, news, equity, riskPct } = input;
   const hist = history.get(asset.symbol);
-  const session = currentSession();
+  const session = currentSession(new Date(now));
   const atrP = stdevPct(hist, 20);
   const rocV = roc(hist, 10);
   const rsiV = rsi(hist, 14);
   const ema20 = ema(hist, 20);
-  const newsFilter = checkNewsFilter(asset.symbol, news);
-  const nearNews = newsNearSymbol(asset.symbol, news, currenciesForSymbol, 60);
+  const newsFilter = checkNewsFilter(asset.symbol, news, now);
+  const nearNews = newsNearSymbol(asset.symbol, news, currenciesForSymbol, 60, now);
   const historyReady = history.isReady(asset.symbol);
   const spreadOk = asset.spread <= 2.5;
 
@@ -299,7 +300,7 @@ export function evaluateSignal(
   const suggestedLot = Math.max(0.01, Number((riskAmount / (slPips * pipValue)).toFixed(2)));
 
   const signal: Signal = {
-    id: sameSetup ? prior.id : `sig-${asset.symbol}-${Date.now()}`,
+    id: sameSetup ? prior.id : `sig-${asset.symbol}-${now}`,
     symbol: asset.symbol,
     timeframe,
     atrAtEntry: atr,
@@ -335,9 +336,9 @@ export function evaluateSignal(
   // Nhật ký Kaizen: ghi mọi đánh giá có hướng (chống trùng 15')
   if (logKaizen && direction !== 'FLAT') {
     const rec: KaizenRecord = {
-      id: `KZ-${Date.now()}-${asset.symbol}`,
-      ts: Date.now(),
-      time: new Date().toISOString(),
+      id: `KZ-${now}-${asset.symbol}`,
+      ts: now,
+      time: new Date(now).toISOString(),
       symbol: asset.symbol,
       direction,
       engine,

@@ -4,6 +4,7 @@
  * Nguồn: ForexFactory calendar (đã lấy qua /api/ff-calendar).
  */
 import { NewsEvent } from '../types';
+import { isNewsInWindow } from './news';
 
 /** Các đồng tiền ảnh hưởng trực tiếp tới mã */
 export function currenciesForSymbol(symbol: string): string[] {
@@ -48,12 +49,12 @@ export function newsForSymbol(news: NewsEvent[], symbol: string, limit = 30): Ne
   const rank = { HIGH: 0, MED: 1, LOW: 2 } as const;
   return news
     .filter((e) => curs.has(e.currency.toUpperCase()))
-    .sort((a, b) => (rank[a.impact] - rank[b.impact]) || a.time.localeCompare(b.time))
+    .sort((a, b) => (rank[a.impact] - rank[b.impact]) || ((a.eventAt !== undefined && b.eventAt !== undefined) ? a.eventAt - b.eventAt : a.time.localeCompare(b.time)))
     .slice(0, limit);
 }
 
 /** Đếm tin HIGH liên quan trong cửa sổ — dùng cho cảnh báo riêng từng mã. */
-export function highNewsCountForSymbol(news: NewsEvent[], symbol: string): number {
+export function highNewsCountForSymbol(news: NewsEvent[], symbol: string, now = Date.now()): number {
   const curs = new Set(currenciesForSymbol(symbol));
-  return news.filter((e) => curs.has(e.currency.toUpperCase()) && e.impact === 'HIGH' && e.inWindow).length;
+  return news.filter((e) => curs.has(e.currency.toUpperCase()) && e.impact === 'HIGH' && isNewsInWindow(e, now)).length;
 }

@@ -19,6 +19,7 @@ import { ResearchTab } from './components/tabs/ResearchTab';
 import DataFlowTab from './components/tabs/DataFlowTab';
 import { getGroupId, getDeviceId, pushShared, lastPushedTs, markPushed } from './lib/groupSync';
 import { entryGate } from './lib/signalEngine';
+import { isFreshLiveQuote } from './lib/quoteFreshness';
 import { retryPendingPositions, pushOpenedPositions, pushClosedPosition, pushUpdatedPosition, pushAccountState } from './lib/serverSync';
 import { entryPnlNetUsd, livePnlUsd, livePnlNetUsd, feeRoundTripUsd, usdCutFloor, pipSizeOf } from './lib/account';
 import { LogTab } from './components/tabs/LogTab';
@@ -256,7 +257,7 @@ export const App: React.FC = () => {
   // Update selectedAsset price in sync
   useEffect(() => {
     const found = assets.find((a) => a.symbol === selectedAsset.symbol);
-    if (found && found.price !== selectedAsset.price) {
+    if (found && found !== selectedAsset) {
       setSelectedAsset(found);
     }
   }, [assets, selectedAsset.symbol]);
@@ -271,7 +272,7 @@ export const App: React.FC = () => {
         // GIÁ MOCK/OFFLINE KHÔNG ĐƯỢC TÍNH P&L (bug 10/10: giá mock XAUUSD 2652.40
         // làm P&L/Equity ảo +$462.96). Chỉ tính khi đã có quote live tươi (<15 phút),
         // nếu không thì đóng băng P&L cũ, không tính bằng giá mock.
-        const fresh = curAsset.dataSource !== 'OFFLINE' && !!curAsset.updatedAt && Date.now() - curAsset.updatedAt < 15 * 60_000;
+        const fresh = isFreshLiveQuote(curAsset);
         if (!fresh) return p;
         // P&L thả nổi NET (gross − phí khứ hồi, Wave 1) để Equity khớp Balance NET.
         // Công thức gross dùng chung livePnlUsd (bug 14/10: inline cũ đánh giá thấp XAUUSD 100 lần)
@@ -310,8 +311,8 @@ export const App: React.FC = () => {
       return;
     }
     const asset = assets.find((a) => a.symbol === sig.symbol);
-    if (!asset?.updatedAt || asset.dataSource === 'OFFLINE' || Date.now() - asset.updatedAt > 15 * 60_000) {
-      showToast('Chưa có giá đủ mới để kiểm tra RR và FOMO.');
+    if (!isFreshLiveQuote(asset)) {
+      showToast('Chưa có giá LIVE đủ mới theo giờ nguồn để kiểm tra RR và FOMO.');
       return;
     }
     const fill = asset.price;
@@ -323,6 +324,10 @@ export const App: React.FC = () => {
     const manual = gate.reasons.length > 0;
     if (manual && !window.confirm(`${gate.reasons.join(' · ')}. RR tại giá ${fill}: ${gate.rr.toFixed(2)}. Xác nhận mở MANUAL?`)) return;
     if (manual && blockClosedMarket()) return;
+    if (manual && !isFreshLiveQuote(asset)) {
+      showToast('Giá đã quá hạn trong lúc chờ xác nhận.');
+      return;
+    }
     // Chia 3 tầng nhưng mỗi tầng tối thiểu 0.01; nếu totalLot < 0.03 thì dồn hết vào TP1
     let lot1: number, lot2: number, lot3: number;
     if (totalLot < 0.03) {
@@ -475,16 +480,13 @@ export const App: React.FC = () => {
   // Engine BOT tự đóng lệnh: chạm TP/SL hoặc quá time-stop (chạy mỗi khi giá tick).
   // FIX F5 tự đóng lệnh: chỉ chạy khi giá là giá THẬT vừa poll (không phải giá mock
   // lúc mới tải trang, và không quá cũ khi mất mạng). Thà bỏ lỡ còn hơn đóng nhầm.
-  const PRICE_STALE_MS = 15 * 60 * 1000; // 15 phút (cover cả forex poll 10')
   useEffect(() => {
     const nowTs = Date.now();
     for (const p of positionsRef.current) {
       const ac = p.autoClose;
       if (!ac || ac.mode !== 'AUTO') continue;
       const cur = assets.find((a) => a.symbol === p.symbol);
-      if (!cur || cur.price <= 0) continue;
-      if (cur.dataSource === 'OFFLINE') continue; // chưa có giá thật sau khi tải trang
-      if (nowTs - (cur.updatedAt || 0) > PRICE_STALE_MS) continue; // giá quá cũ
+      if (!isFreshLiveQuote(cur, nowTs)) continue;
       const px = cur.price;
       // Tính P&L TƯƠI tại đây (p.pnl từ setPositions bất đồng bộ → stale, không kịp cắt ở ngưỡng $).
       // KHÔNG mutate p.currentPrice/p.pnl trực tiếp (anti-pattern React) — giá live được
@@ -700,7 +702,7 @@ export const App: React.FC = () => {
                 </>
               )}
               {activeTab === 'RADAR' && (
-                <RadarTab
+                <RadarTab newsEvents={news}
                   assets={assets}
                   signals={signals}
                   snapshots={snapshots}

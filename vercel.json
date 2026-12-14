@@ -1,3 +1,8 @@
 {
-  "framework": "vite"
+  "framework": "vite",
+  "git": {
+    "deploymentEnabled": {
+      "forex90/staging-phase1": false
+    }
+  }
 }

@@ -73,10 +73,10 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* Live Feed Status */}
+        {/* Market session, not quote freshness */}
         <div role="status" title={MARKET_NOTE} className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border whitespace-nowrap shrink-0 ${marketOpen ? 'bg-emerald-950/60 border-emerald-800/40 text-emerald-400' : 'bg-amber-950/40 border-amber-800/60 text-amber-300'}`}>
           <span className={`w-2 h-2 rounded-full ${marketOpen ? 'bg-emerald-400 radar-pulse' : 'bg-amber-400'}`} />
-          <span className="font-mono text-[11px] font-semibold">{marketOpen ? 'FEED LIVE' : 'FEED TẮT · ĐÓNG CỬA'}</span>
+          <span className="font-mono text-[11px] font-semibold">{marketOpen ? 'PHIÊN ĐANG MỞ' : 'PHIÊN ĐÃ ĐÓNG'}</span>
         </div>
       </div>
 

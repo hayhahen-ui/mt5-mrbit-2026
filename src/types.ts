@@ -100,7 +100,9 @@ export interface Quote {
   change24h: number;
   source: DataSource;
   sourceName: string;    // 'Gold-API', 'ER-API', 'TwelveData' (bản ghi cũ giữ tên nguồn gốc)
-  updatedAt: number;     // epoch ms
+  updatedAt: number;     // epoch ms của nguồn (NaN nếu không biết; giữ cho API cũ)
+  sourceAt?: number;    // thời điểm quan sát giá tại nguồn, không dùng đồng hồ poll
+  receivedAt?: number;  // thời điểm trình duyệt thực sự nhận payload, không dùng để xét giá tươi
 }
 
 /** Bản ghi nhật ký Kaizen — mỗi lần engine đánh giá tín hiệu */
@@ -214,7 +216,9 @@ export interface Asset {
   /** Nguồn giá realtime (LIVE/DAILY/SIM/OFFLINE) — badge minh bạch trên Radar */
   dataSource?: DataSource;
   sourceName?: string;
-  updatedAt?: number;
+  updatedAt?: number; // tương thích cũ: cùng giá trị sourceAt
+  sourceAt?: number;
+  receivedAt?: number;
   warmup?: string;
 }
 
@@ -275,6 +279,8 @@ export interface Position {
   autoClose: AutoCloseConfig;
 }
 
+export type NewsCalendarStatus = 'unknown' | 'live' | 'stale' | 'fallback';
+
 export interface NewsEvent {
   id: string;
   time: string;
@@ -284,5 +290,10 @@ export interface NewsEvent {
   forecast: string;
   previous: string;
   actual?: string;
+  /** Lịch thật giữ giờ xảy ra sự kiện UTC (epoch ms), không giữ một cờ chặn cố định. */
+  eventAt?: number;
+  calendarSource?: Exclude<NewsCalendarStatus, 'unknown'>;
+  /** Mốc lần đọc thành công, không phải mốc sửa đổi lịch của nguồn. */
+  calendarReadAt?: number;
   inWindow: boolean;
 }

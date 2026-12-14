@@ -41,6 +41,38 @@ const KEY = 'nexuspilot-knowledge-v1';
 let seq = 0;
 const nid = (p: string) => `${p}-${Date.now().toString(36)}-${(seq += 1)}`;
 
+/** Only conditions reproducible by GateContext are verifiable. Do not
+ * coerce strings to booleans/numbers: evalCondition uses strict equality. */
+export function validGateCondition(c: RuleCondition): boolean {
+  if (!c || typeof c.field !== 'string') return false;
+  const scalar = (v: unknown): boolean => {
+    switch (c.field) {
+      case 'newsHigh': return typeof v === 'boolean';
+      case 'score': return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100;
+      case 'hour': return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 23;
+      case 'direction': return v === 'BUY' || v === 'SELL';
+      case 'verdict': return v === 'MANH' || v === 'TRUNG_BINH' || v === 'YEU' || v === 'BO_QUA';
+      case 'symbol': case 'session': return typeof v === 'string' && v.trim().length > 0;
+      default: return false;
+    }
+  };
+  switch (c.op) {
+    case 'eq': case 'neq': return scalar(c.value);
+    case 'in': return c.field !== 'newsHigh' && Array.isArray(c.value) &&
+      c.value.length > 0 && c.value.every(scalar);
+    case 'gte': case 'lte': return (c.field === 'hour' || c.field === 'score') && scalar(c.value);
+    default: return false;
+  }
+}
+
+export function validGateRule(rule: KnowledgeEntry): boolean {
+  return !!rule && typeof rule.id === 'string' && rule.id.trim().length > 0 &&
+    typeof rule.rule === 'string' && rule.rule.trim().length > 0 &&
+    typeof rule.active === 'boolean' && ['block', 'warn', 'research'].includes(rule.effect) &&
+    Array.isArray(rule.conditions) && (!rule.active || rule.effect === 'research' ||
+      rule.conditions.every(validGateCondition));
+}
+
 /** Đánh giá 1 điều kiện trên context tín hiệu. Unknown field → false (an toàn: không áp bừa). */
 export function evalCondition(c: RuleCondition, ctx: Record<string, unknown>): boolean {
   const v = ctx[c.field];

@@ -23,13 +23,13 @@ test('crossBars ghép theo t, giữ đủ độ chính xác và H/L xấp xỉ c
   assert.deepEqual(deriveEURGBP(eur, gbp), expected);
 });
 
-test('Chọn t chung lớn nhất kể cả khi nến lệch thứ tự, làm tròn 5 chữ số và lấy giờ fetch', () => {
+test('Chọn t chung lớn nhất kể cả khi nến lệch thứ tự, làm tròn 5 chữ số và giữ giờ nguồn', () => {
   const data = cache([bar(start, 1.1), bar(start - M5, 1.11349), bar(start - 2 * M5, 1.09)],
     [bar(start - 2 * M5, 1.28), bar(start - M5, 1.2897)]);
   const before = structuredClone(data);
   assert.deepEqual(pickEurgbpQuote(er, data, now), {
     symbol: 'EURGBP', price: 0.86337, change24h: 0, source: 'LIVE',
-    sourceName: 'TwelveData EURUSD/GBPUSD', updatedAt: now,
+    sourceName: 'TwelveData EURUSD/GBPUSD', updatedAt: start, sourceAt: start, receivedAt: undefined,
   });
   assert.deepEqual(data, before);
 });
@@ -94,11 +94,11 @@ test('fetchForexQuotes chỉ thay EURGBP, giữ 9 mã khác và không gọi th�
   const calls: string[] = [];
   t.mock.method(globalThis, 'fetch', async (input: string) => {
     calls.push(input);
-    return Response.json({ rates: { EUR: 0.91, GBP: 0.78, JPY: 158, AUD: 1.5, NZD: 1.6, CAD: 1.4, CHF: 0.88 } });
+    return Response.json({ time_last_update_unix: start / 1000, rates: { EUR: 0.91, GBP: 0.78, JPY: 158, AUD: 1.5, NZD: 1.6, CAD: 1.4, CHF: 0.88 } });
   });
   const daily = await fetchForexQuotes();
   assert.equal(daily.length, 10);
-  assert.deepEqual(daily[9], { ...er, updatedAt: now });
+  assert.deepEqual(daily[9], { ...er, sourceAt: start, receivedAt: now });
   cached = JSON.stringify(pair(start));
   const live = await fetchForexQuotes();
   assert.deepEqual(live.slice(0, 9), daily.slice(0, 9));

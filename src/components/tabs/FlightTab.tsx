@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { liveQuoteStatus, QUOTE_STATUS_LABEL } from '../../lib/quoteFreshness';
 import { referenceSourcesPrompt } from '../../data/referenceSources';
 import { Signal, Asset, Position, JournalEntry, JournalOutcome, MarketSnapshot } from '../../types';
 import { TrendingUp, TrendingDown, Target, Shield, Zap, CheckCircle2, ChevronRight, X, AlertTriangle, BarChart3, RotateCcw, PencilLine } from 'lucide-react';
@@ -37,18 +38,21 @@ export const FlightTab: React.FC<FlightTabProps> = ({
   snapshot,
   dataTick
 }) => {
+  const freshness = liveQuoteStatus(asset);
   if (!signal) {
     return (
       <div className="glass-panel p-8 text-center text-slate-400 space-y-3">
         <div className="text-3xl">🔍</div>
         <div className="text-lg font-bold text-slate-200">Đang quét tìm cơ hội cho #{asset.symbol}</div>
         <div className="text-sm max-w-md mx-auto text-slate-400">
-          {(asset.warmup || '0/20') !== '20/20'
+          {freshness !== 'fresh'
+            ? QUOTE_STATUS_LABEL[freshness] + ' — chờ giá hợp lệ để tính tín hiệu.'
+            : (asset.warmup || '0/20') !== '20/20'
             ? `Engine đang thu thập dữ liệu thật (${asset.warmup || '0/20'} mẫu từ ${asset.sourceName || 'nguồn giá'}). Tín hiệu sẽ xuất hiện khi đủ mẫu.`
             : 'Chưa có cấu trúc giá đạt chuẩn. Hệ thống tiếp tục theo dõi trên dữ liệu thật.'}
         </div>
         <div className="text-[11px] font-mono text-slate-500">
-          Nguồn: {asset.sourceName || '—'} · Cập nhật: {asset.updatedAt ? new Date(asset.updatedAt).toLocaleTimeString('vi-VN') : '—'}
+          Nguồn: {asset.sourceName || '—'} · Giờ nguồn: {asset.updatedAt ? new Date(asset.updatedAt).toLocaleTimeString('vi-VN') : '—'}
         </div>
       </div>
     );

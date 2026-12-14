@@ -77,6 +77,8 @@ async function fetchMetalQuote(id: 'gold' | 'silver', metal: 'XAU' | 'XAG', digi
       // Preserve provider time. A missing timestamp cannot serve as a verification sample.
       source: 'LIVE', sourceName: 'Gold-API',
       updatedAt: typeof d.updatedAt === 'string' ? Date.parse(d.updatedAt) : NaN,
+      sourceAt: typeof d.updatedAt === 'string' && Number.isFinite(Date.parse(d.updatedAt)) ? Date.parse(d.updatedAt) : undefined,
+      receivedAt: now(),
     };
   } catch (e) {
     markHealth(id, false, null, e instanceof Error ? e.message : 'fetch failed');
@@ -102,13 +104,18 @@ export async function fetchForexQuotes(): Promise<Quote[]> {
     const r = d?.rates;
     if (!r) throw new Error('bad payload');
     markHealth('erapi', true, now() - t0);
+    const sourceAt = typeof d.time_last_update_unix === 'number' && Number.isFinite(d.time_last_update_unix)
+      ? d.time_last_update_unix * 1000 : undefined;
+    const receivedAt = now();
     const q = (symbol: string, price: number): Quote => ({
       symbol,
       price,
       change24h: 0,
       source: 'DAILY',
       sourceName: 'ER-API',
-      updatedAt: now(),
+      updatedAt: sourceAt ?? NaN,
+      sourceAt,
+      receivedAt,
     });
     const jpy = (s: string) => s.endsWith('JPY');
     return [

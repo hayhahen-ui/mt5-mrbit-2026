@@ -1,5 +1,6 @@
 import { NewsEvent, ScoreFactor, SignalVerdict } from '../types';
 import { currenciesForSymbol } from './symbolNews';
+import { isNewsInWindow } from './news';
 
 export interface NewsFilterResult {
   blocked: boolean;
@@ -11,13 +12,16 @@ export interface NewsFilterResult {
  * Bộ lọc tin tức (Trade.2026-style): chặn/cảnh báo tín hiệu khi có tin
  * HIGH impact của đồng tiền liên quan đang trong cửa sổ tin.
  */
-export function checkNewsFilter(symbol: string, newsEvents: NewsEvent[]): NewsFilterResult {
+export function checkNewsFilter(symbol: string, newsEvents: NewsEvent[], now = Date.now()): NewsFilterResult {
   const currencies = currenciesForSymbol(symbol);
   const hits = newsEvents.filter(
-    (n) => n.impact === 'HIGH' && n.inWindow && currencies.includes(n.currency)
+    (n) => n.impact === 'HIGH' && isNewsInWindow(n, now) && currencies.includes(n.currency)
   );
   if (hits.length === 0) {
-    return { blocked: false, reason: 'Không có tin HIGH trong cửa sổ tin tức', events: [] };
+    const degraded = !newsEvents.length || newsEvents.some(n => n.calendarSource === 'stale' || n.calendarSource === 'fallback');
+    return { blocked: false,
+      reason: degraded ? 'Chưa xác minh lịch tin hiện tại' : 'Không có tin HIGH trong cửa sổ tin tức',
+      events: [] };
   }
   const titles = hits.map((h) => `${h.currency} ${h.title} (${h.time})`).join('; ');
   return {
