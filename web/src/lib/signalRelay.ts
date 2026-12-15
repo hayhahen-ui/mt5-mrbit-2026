@@ -20,12 +20,51 @@ import { totalScore } from './scoring';
 const RELAY_URL =
   (import.meta as any).env?.VITE_SIGNAL_RELAY_URL ||
   'https://bot-tele-2026.vercel.app/api/signal-relay';
-const RELAY_KEY: string = (import.meta as any).env?.VITE_SIGNAL_KEY || '';
+const RELAY_KEY: string = ((import.meta as any).env?.VITE_SIGNAL_KEY || '').trim();
 const MIN_SCORE_PCT: number = Number(
   (import.meta as any).env?.VITE_SIGNAL_MIN_SCORE || 80
 );
 const DEDUPE_MS = 30 * 60 * 1000;
 const LS_KEY = 'nexus_signal_relay_sent_v1';
+
+function postRelay(payload: object, signal?: AbortSignal): Promise<Response> {
+  return fetch(RELAY_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Signal-Key': RELAY_KEY },
+    body: JSON.stringify(payload),
+    redirect: 'error',
+    keepalive: !signal,
+    signal,
+  });
+}
+
+type TestResult = { sent: true; status: number } | { sent: false; error: string };
+
+/** Tin kiểm tra riêng, không ghi vào bộ chống trùng của tín hiệu thật. */
+export async function sendTestTelegram(): Promise<TestResult> {
+  if (!RELAY_KEY) return { sent: false, error: 'Thiếu VITE_SIGNAL_KEY trong bản build.' };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const response = await postRelay({ kind: 'test', source: 'cockpit-relay' }, controller.signal);
+    const body = await response.json().catch(() => null);
+    // Relay có thể trả HTTP 200 cho tín hiệu bị lọc, hoặc proxy trả HTML.
+    if (response.ok && body?.ok === true && body?.sent === true) {
+      return { sent: true, status: response.status };
+    }
+    const code = body?.telegram_error_code;
+    const detail = Number.isInteger(code) && code >= 400 && code <= 599
+      ? ` · Telegram ${code}`
+      : response.ok ? ' · Relay chưa xác nhận đã gửi' : '';
+    return { sent: false, error: `HTTP ${response.status}${detail}` };
+  } catch {
+    return { sent: false, error: controller.signal.aborted
+      ? 'Quá 15 giây, chưa xác nhận được kết quả.'
+      : 'Không nhận được phản hồi. Kiểm tra mạng và CORS.' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function scorePct(signal: Signal): number {
   const factors = signal.scoreBreakdown || [];
@@ -81,15 +120,7 @@ export function maybeRelaySignal(signal: Signal): void {
       source: 'cockpit-relay',
     };
 
-    void fetch(RELAY_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Signal-Key': RELAY_KEY,
-      },
-      body: JSON.stringify(payload),
-      keepalive: true,
-    }).catch(() => undefined);
+    void postRelay(payload).catch(() => undefined);
   } catch {
     /* relay khong bao gio duoc lam hong cockpit */
   }
