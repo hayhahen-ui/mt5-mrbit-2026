@@ -1,3 +1,5 @@
+import { single } from '../sync/model';
+import { queueLocal } from '../sync/queue';
 import {
   NeuralMode, SetupSnapshot, Assessment, NeuralRecord,
   SCHEMA_VERSION, STRATEGY_VERSION, EXECUTION_POLICY_VERSION, DataProvenance,
@@ -28,6 +30,7 @@ export function getNeuralMode(): NeuralMode {
 export function setNeuralMode(mode: NeuralMode): void {
   try {
     localStorage.setItem(MODE_KEY, mode);
+    queueLocal(single('mode', mode));
   } catch { /* noop */ }
 }
 

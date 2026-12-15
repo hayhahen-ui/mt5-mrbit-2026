@@ -1,3 +1,5 @@
+import { item, withQueue } from '../sync/model';
+import { enqueue, storageFailed } from '../sync/queue';
 import { NeuralRecord } from './contracts';
 import { db, neuralClearGeneration, idbCount, idbGetAll, idbClear, idbSizeEstimate } from '../idb';
 import { readSummary } from '../archive/model';
@@ -44,7 +46,7 @@ type StoredRecord = NeuralRecord & { id: string };
 const toStored = (rec: NeuralRecord): StoredRecord =>
   ({ ...JSON.parse(JSON.stringify(rec)), id: rec.snapshot.setupId } as StoredRecord);
 
-async function writeCold(record: StoredRecord): Promise<boolean> {
+async function writeCold(record: StoredRecord, publish = false): Promise<boolean> {
   const generation = neuralClearGeneration();
   pendingWrites++;
   try {
@@ -53,7 +55,7 @@ async function writeCold(record: StoredRecord): Promise<boolean> {
     const connection = await db();
     if (generation !== neuralClearGeneration()) return false;
     return await new Promise<boolean>((resolve, reject) => {
-      const tx = connection.transaction('neural', 'readwrite');
+      const tx = connection.transaction(withQueue(['neural']), 'readwrite');
       const store = tx.objectStore('neural');
       const count = store.count();
       let added = 0;
@@ -64,6 +66,9 @@ async function writeCold(record: StoredRecord): Promise<boolean> {
         key.onsuccess = () => {
           added = key.result === undefined ? 1 : 0;
           store.put(record);
+          if (publish) void enqueue(tx, item('neural', record)).catch(() => {
+            try { tx.abort(); } catch { /* already aborted */ }
+          });
           written = true;
         };
       };
@@ -165,7 +170,7 @@ export function saveNeuralRecord(rec: NeuralRecord): boolean {
   // Giữ các bản cũ còn chờ di trú.
   const hot = all.length > HOT ? all : all.slice(1 - HOT);
   saveHot([...hot, frozen]);
-  void writeCold(toStored(frozen)).catch(() => { /* Còn bản nóng. */ });
+  void writeCold(toStored(frozen), true).then(ok => { if (!ok) storageFailed(); }).catch(storageFailed);
   return true;
 }
 
