@@ -14,6 +14,7 @@ interface LeftDockProps {
   selectedAsset: Asset;
   onCloseAllPositions: () => void;
   onTestTelegram: () => void;
+  testingTelegram: boolean;
   onUpdateRiskPct: (pct: number) => void;
 }
 
@@ -27,6 +28,7 @@ export const LeftDock: React.FC<LeftDockProps> = ({
   selectedAsset,
   onCloseAllPositions,
   onTestTelegram,
+  testingTelegram,
   onUpdateRiskPct
 }) => {
   const [slPoints, setSlPoints] = useState<number>(85);
@@ -271,10 +273,12 @@ export const LeftDock: React.FC<LeftDockProps> = ({
         <div className="text-xs text-slate-400">CẢNH BÁO TELEGRAM</div>
         <button
           onClick={onTestTelegram}
-          className="w-full py-2 px-3 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 border border-sky-500/30 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+          disabled={testingTelegram}
+          aria-busy={testingTelegram}
+          className="w-full py-2 px-3 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-60 disabled:cursor-wait text-sky-400 border border-sky-500/30 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
         >
           <Send size={13} />
-          BẤM TEST TELEGRAM
+          {testingTelegram ? 'ĐANG GỬI TEST…' : 'BẤM TEST TELEGRAM'}
         </button>
       </div>
 
