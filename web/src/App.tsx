@@ -1,3 +1,6 @@
+import { CloudSyncBar } from './components/CloudSyncBar';
+import { CHANGED, item, single } from './lib/sync/model';
+import { queueLocal } from './lib/sync/queue';
 import React, { useState, useEffect, useRef } from 'react';
 import { monitorArchives } from './lib/archive/controller';
 import { upgradeBlocked } from './lib/idb';
@@ -112,10 +115,29 @@ export const App: React.FC = () => {
   }, [positions]);
   /** Chế độ đóng mặc định cho lệnh mở mới (TAY / AUTO) */
   const [defaultAuto, setDefaultAuto] = useState<AutoCloseConfig>(() => loadDefaultAuto());
+  useEffect(() => {
+    const refresh = (event: Event) => {
+      const kinds: string[] = (event as CustomEvent).detail.kinds;
+      if (kinds.includes('settings')) setDefaultAuto(loadDefaultAuto());
+      if (!kinds.includes('paper')) return;
+      setStartBalance(loadStartBalance());
+      const loaded = loadJournal();
+      // A close may still be waiting for React's localStorage effect.
+      setJournal(prev => {
+        const ids = new Set(loaded.map(e => e.id));
+        const additions = prev.filter(e => !ids.has(e.id) && !loaded.some(other =>
+          e.signalId && other.signalId === e.signalId && other.tier === e.tier && other.entryTs === e.entryTs));
+        return [...loaded, ...additions];
+      });
+    };
+    window.addEventListener(CHANGED, refresh);
+    return () => window.removeEventListener(CHANGED, refresh);
+  }, []);
   const handleDefaultAutoChange = (cfg: AutoCloseConfig) => {
     setDefaultAuto(cfg);
     try {
       localStorage.setItem(AUTO_DEFAULT_KEY, JSON.stringify(cfg));
+      queueLocal(single('auto', cfg));
     } catch {
       /* bỏ qua */
     }
@@ -440,6 +462,7 @@ export const App: React.FC = () => {
     const entry = entryFromPosition(pos, outcome, exitPrice, digits, closeMethod, closeNote, feePreset);
     positionsRef.current = positionsRef.current.filter((p) => p.id !== id);
     setJournal((prev) => [...prev, entry]);
+    queueLocal(item('paper', entry));
     // Dual-write đóng lệnh lên kho server (nấc 2)
     pushClosedPosition(id, outcome, exitPrice, closeNote);
     // Đẩy lên kho chia sẻ nếu đang trong nhóm (đa thiết bị)
@@ -588,6 +611,7 @@ export const App: React.FC = () => {
       )}
       {/* Thanh đồng hồ phiên giao dịch realtime */}
       <SessionClocks />
+      <CloudSyncBar />
 
       {/* Toast Notification */}
       {toastMessage && (
