@@ -1,0 +1,14 @@
+name = "mrbit-cockpit-sync"
+main = "src/index.mjs"
+compatibility_date = "2026-01-01"
+# account_id = "REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID"  # optional after wrangler login
+
+[vars]
+COCKPIT_ORIGIN = "https://mt5-mrbit-2026-v2.onrender.com"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mrbit-cockpit"
+database_id = "de36f261-4c79-4c89-8716-b7ce9ce6ec00"
+migrations_dir = "migrations"
+# SYNC_KEY is a Worker secret. Never place it in [vars].
