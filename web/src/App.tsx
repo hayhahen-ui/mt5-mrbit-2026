@@ -19,6 +19,7 @@ import { ResearchTab } from './components/tabs/ResearchTab';
 import DataFlowTab from './components/tabs/DataFlowTab';
 import { getGroupId, getDeviceId, pushShared, lastPushedTs, markPushed } from './lib/groupSync';
 import { entryGate } from './lib/signalEngine';
+import { sendTestTelegram } from './lib/signalRelay';
 import { retryPendingPositions, pushOpenedPositions, pushClosedPosition, pushUpdatedPosition, pushAccountState } from './lib/serverSync';
 import { entryPnlNetUsd, livePnlUsd, livePnlNetUsd, feeRoundTripUsd, usdCutFloor, pipSizeOf } from './lib/account';
 import { LogTab } from './components/tabs/LogTab';
@@ -132,6 +133,8 @@ export const App: React.FC = () => {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [isMinimized, setIsMinimized] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimer = useRef<number>();
+  const [testingTelegram, setTestingTelegram] = useState(false);
   const [apiOriginWarn, setApiOriginWarn] = useState<string | null>(null);
   const [resetMark, setResetMark] = useState<number | null>(() => getResetMark());
   const liveAccount: AccountState = { ...account, balance: liveBalance, equity: liveEquity };
@@ -146,8 +149,9 @@ export const App: React.FC = () => {
   };
 
   const showToast = (msg: string) => {
+    window.clearTimeout(toastTimer.current);
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
+    toastTimer.current = window.setTimeout(() => setToastMessage(null), 3500);
   };
 
   // Lưu sổ xuống localStorage mỗi khi thay đổi
@@ -559,8 +563,18 @@ export const App: React.FC = () => {
     showToast('⚠️ Đã đóng toàn bộ các vị thế đang mở (Emergency Close All).');
   };
 
-  const handleTestTelegram = () => {
-    showToast('🔔 Đã gửi tín hiệu kiểm tra Telegram thành công qua Webhook!');
+  const handleTestTelegram = async () => {
+    if (testingTelegram) return;
+    setTestingTelegram(true);
+    setToastMessage(null);
+    try {
+      const result = await sendTestTelegram();
+      showToast(result.sent
+        ? `Đã gửi tin TEST Telegram (HTTP ${result.status}).`
+        : `⚠️ TEST Telegram · ${result.error}`);
+    } finally {
+      setTestingTelegram(false);
+    }
   };
 
   return (
@@ -663,6 +677,7 @@ export const App: React.FC = () => {
           selectedAsset={selectedAsset}
           onCloseAllPositions={handleCloseAllPositions}
           onTestTelegram={handleTestTelegram}
+          testingTelegram={testingTelegram}
           onUpdateRiskPct={(pct) => setAccount((prev) => ({ ...prev, riskPct: pct }))}
         />
 
