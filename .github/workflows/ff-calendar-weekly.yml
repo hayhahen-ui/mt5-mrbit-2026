@@ -1,12 +1,15 @@
 # .github/workflows/ff-calendar-weekly.yml
 # Lấy lịch kinh tế ForexFactory hàng tuần → kho online (tránh 429 khi gọi từ Vercel).
-# Cần secrets: FRED_PUSH_PAT (PAT Contents write) — dùng chung với FRED.
+# Ghi lên nhánh `data` bằng github.token với quyền contents: write.
 name: FF Calendar weekly snapshot
 
 on:
   schedule:
     - cron: '0 0 * * 0'  # Chủ nhật 07:00 VN hàng tuần
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   fetch:
@@ -31,7 +34,7 @@ jobs:
 
       - name: Push to data branch
         env:
-          PAT: ${{ secrets.FRED_PUSH_PAT }}
+          PAT: ${{ github.token }}
         run: |
           git config --global user.name "ff-bot"
           git config --global user.email "ff-bot@users.noreply.github.com"

@@ -2,13 +2,16 @@
 # Tổng hợp phân tích thị trường hàng ngày cho XAUUSD + cặp tiền tệ:
 # giá đóng cửa, biến động, điểm vĩ mô, tóm tắt → lưu nhánh `data` (research/digest/).
 # App đọc hiển thị ở tab NGHIÊN CỨU — kho tham khảo dài hạn cho phân tích.
-# Cần: secret FRED_PUSH_PAT (đã có).
+# Ghi lên nhánh `data` bằng github.token với quyền contents: write.
 name: Market digest daily
 
 on:
   schedule:
     - cron: '0 1 * * *'  # 08:00 giờ VN hàng ngày (sau FRED 07:30)
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   digest:
@@ -94,7 +97,7 @@ jobs:
 
       - name: Push to data branch
         env:
-          PAT: ${{ secrets.FRED_PUSH_PAT }}
+          PAT: ${{ github.token }}
         run: |
           DAY=$(date +%F)
           git config --global user.name "digest-bot"

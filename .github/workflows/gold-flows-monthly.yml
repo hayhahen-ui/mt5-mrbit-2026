@@ -18,13 +18,16 @@ on:
         required: false
         default: ''
 
+permissions:
+  contents: write
+
 jobs:
   update:
     runs-on: ubuntu-latest
     steps:
       - name: Update gold flows cache
         env:
-          PAT: ${{ secrets.FRED_PUSH_PAT }}
+          PAT: ${{ github.token }}
           FLOW_TONS: ${{ inputs.flow_tons }}
           TOTAL_TONS: ${{ inputs.total_tons }}
         run: |

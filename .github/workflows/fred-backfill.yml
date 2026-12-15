@@ -11,6 +11,9 @@ on:
         required: false
         default: '2026-01-01'
 
+permissions:
+  contents: write
+
 jobs:
   backfill:
     runs-on: ubuntu-latest
@@ -80,7 +83,7 @@ jobs:
 
       - name: Push to data branch
         env:
-          PAT: ${{ secrets.FRED_PUSH_PAT }}
+          PAT: ${{ github.token }}
         run: |
           git config --global user.name "fred-bot"
           git config --global user.email "fred-bot@users.noreply.github.com"

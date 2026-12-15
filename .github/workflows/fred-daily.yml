@@ -9,6 +9,9 @@ on:
     - cron: '30 0 * * *'  # 07:30 giờ VN hàng ngày
   workflow_dispatch:      # cho phép chạy tay
 
+permissions:
+  contents: write
+
 jobs:
   fetch:
     runs-on: ubuntu-latest
@@ -51,7 +54,7 @@ jobs:
 
       - name: Push to data branch
         env:
-          PAT: ${{ secrets.FRED_PUSH_PAT }}
+          PAT: ${{ github.token }}
         run: |
           DAY=$(date +%F)
           git config --global user.name "fred-bot"
