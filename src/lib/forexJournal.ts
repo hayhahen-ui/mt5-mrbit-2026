@@ -1,3 +1,5 @@
+import { item } from './sync/model';
+import { queueLocal } from './sync/queue';
 /**
  * forexJournal.ts — NHẬT KÝ DỮ LIỆU FOREX (localStorage).
  * Mỗi 15 phút chụp 1 snapshot: giá + heatmap đa khung tự tính + tâm lý MyFxBook + tin HIGH.
@@ -111,6 +113,7 @@ export function takeForexSnapshot(prices: Record<string, number>, newsHigh: numb
   if (kept.length < a.length) snap.rotated = true;
   try { localStorage.setItem(KEY, JSON.stringify([...kept, snap])); }
   catch { return null; }
+  queueLocal(item('snapshot', snap, snap.at));
   return snap;
 }
 

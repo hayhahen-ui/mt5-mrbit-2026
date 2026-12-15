@@ -5,8 +5,10 @@
  * Luật dữ liệu: chỉ xoay Neural và Kaizen sau khi xác minh bản lưu trên Drive.
  */
 
+import { LEGACY, META, OUT, STATE } from './sync/model';
+
 const DB_NAME = 'nexuspilot-v1';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 export type JobStore = 'neuralArchive' | 'kaizenArchive';
 export const SHADOW_STORE = 'm5ShadowLog';
 export let upgradeBlocked = false;
@@ -27,6 +29,10 @@ function openDb(): Promise<IDBDatabase> {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
+      for (const name of [OUT, STATE, LEGACY]) {
+        if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: ['kind', 'id'] });
+      }
+      if (!db.objectStoreNames.contains(META)) db.createObjectStore(META);
       if (!db.objectStoreNames.contains(SHADOW_STORE)) {
         const log = db.createObjectStore(SHADOW_STORE, { keyPath: ['candleT', 'symbol'] });
         log.createIndex('due', 'due'); // Chỉ các mốc chưa chấm, không quét lại 100k dòng.
