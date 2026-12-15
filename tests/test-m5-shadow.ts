@@ -219,27 +219,79 @@ test('IDB dedup cả hai tab, giữ mới nhất theo candleT kể cả ghi ngư
   assert.equal((await stored())[1].baseLive, 68);
 });
 
-test('Mark sau reload theo giờ đóng, bỏ tick sớm, không nội suy FX hoặc ghi đè mark', async () => {
+test('Pending cũ chờ TD sau reload, không dùng tick, chấm đúng nến và giữ mốc đã chốt', async () => {
   await reset();
-  const row = await sample();
-  await persistM5([row, await sample('EURUSD')], {}, end, 100);
+  const { markSrc, markCandleT, ...old } = await sample('EURUSD');
+  await transaction([SHADOW_STORE], 'readwrite', async tx => {
+    const store = tx.objectStore(SHADOW_STORE);
+    await request(store.add(old));
+    await request(store.add({ ...old, symbol: 'XAUUSD', markR15: 7, markedAt15: end, due: end + 6 * M5 }));
+    await request(store.add({ ...old, symbol: 'GBPUSD', missed15: true, due: end + 6 * M5 }));
+  });
   let now = end + 3 * M5;
   const app = createM5Shadow(persistM5, () => now);
-  await app.observe({ XAUUSD: quote(now - 1), EURUSD: quote(now, 1, 'EURUSD') }, 0, () => null, compare);
-  const [fx, early] = await stored();
-  assert.ok(fx.missed15 && fx.markR15 === null);
-  assert.equal(early.markR15, null);
-  now += 20_000;
-  await app.observe({ XAUUSD: quote(now) }, 0, () => null, compare);
-  const marked = (await stored())[1];
-  assert.equal(marked.markR15, 1 / (1.5 * row.atrAbs));
-  assert.equal(marked.markedAt, now);
-  now = end + 6 * M5 + 60_001;
-  await persistM5([row], { XAUUSD: quote(now) }, now, 100);
-  const final = (await stored())[1];
-  assert.equal(final.markR15, marked.markR15);
-  assert.ok(final.missed30 && final.markR30 === null && final.due === undefined);
-  assert.ok((await stored())[0].missed30);
+  await app.observe({ EURUSD: quote(now, 1, 'EURUSD') }, 0, () => null, compare);
+  const [waiting] = await stored();
+  assert.ok(!waiting.missed15 && waiting.markR15 === null && waiting.due === now);
+  now = end + 9 * M5;
+  const data = bars(9, now, i => 160 + i);
+  await app.observe({}, 1, cache({ EURUSD: data, XAUUSD: data, GBPUSD: data }, now), compare);
+  const [fx, gbp, gold] = await stored();
+  assert.equal(fx.markR15, 3 / (1.5 * old.atrAbs));
+  assert.equal(fx.markR30, 6 / (1.5 * old.atrAbs));
+  assert.deepEqual([fx.markSrc, fx.markCandleT, fx.due], ['candle', end + 5 * M5, undefined]);
+  assert.deepEqual([fx.markedAt, fx.markedAt15, fx.markedAt30], [now, now, now]);
+  assert.ok(gbp.missed15 && gbp.markR15 === null && gbp.markR30 === fx.markR30);
+  assert.deepEqual([gold.markR15, gold.markedAt15, gold.markR30], [7, end, fx.markR30]);
+});
+
+test('Backfill đủ lô, không nhìn trước, không gán live/macro quá khứ, dedup khi đọc lại', async () => {
+  await reset();
+  let now = end + 6 * M5;
+  const data = bars(66, now);
+  const read = cache({ EURUSD: data, GBPUSD: bars(66, now, () => 2) }, now);
+  const app = createM5Shadow(persistM5, () => now);
+  const live = () => ({ ...compare(), macroCoverage: 100, macroScore: 80 });
+  const view = await app.observe({}, 1, read, live);
+  const all = await stored();
+  assert.equal(all.length, 3 * 7);
+  const fx = all.filter(r => r.symbol === 'EURUSD');
+  assert.deepEqual(fx.map(r => r.warmup), [60, 61, 62, 63, 64, 65, 66]);
+  const first = fx[0], expected = await sample('EURUSD');
+  assert.deepEqual([first.lastClose, first.ema20, first.rsiW14, first.atrAbs],
+    [159, expected.ema20, expected.rsiW14, expected.atrAbs]);
+  assert.deepEqual([first.observedAt, first.freshSec, first.dirLive, first.scoreLive, first.baseLive,
+    first.histLenLive, first.histSpanSecLive, first.minSinceTdSeed, first.macroScore, first.macroCoverage, first.macroAdj],
+    [now, 1800, null, null, null, 0, null, null, null, 0, 0]);
+  assert.equal(first.markR30, 6 / (1.5 * first.atrAbs));
+  const cross = all.find(r => r.symbol === 'EURGBP')!;
+  assert.equal(cross.markR15, 1.5 / (1.5 * cross.atrAbs));
+  const flat = all.find(r => r.symbol === 'GBPUSD')!;
+  assert.ok(flat.missed15 && flat.missed30 && flat.due === undefined);
+  assert.deepEqual(view.find(s => s.symbol === 'EURUSD')?.row, fx[6]);
+  assert.equal(fx[6].macroAdj, Math.round(80 / 12));
+  now += 1000;
+  await createM5Shadow(persistM5, () => now).observe({}, 2, read, compare);
+  assert.deepEqual(await stored(), all);
+});
+
+test('Lô dài giới hạn 288 nến mới nhất mỗi mã, kể cả nến trên panel', async () => {
+  await reset();
+  await createM5Shadow(persistM5, () => end).observe({}, 1, cache({ USDJPY: bars(350) }), compare);
+  const all = await stored();
+  assert.equal(all.length, 288);
+  assert.deepEqual([all[0].candleT, all[287].closedAt, all[287].warmup], [end - 288 * M5, end, 288]);
+});
+
+test('Backfill cả đoạn trước lỗ hổng, không ghép qua khoảng trống hoặc đưa bản cũ lên panel', async () => {
+  await reset();
+  const data = bars(121).filter((_, i) => i !== 60);
+  const app = createM5Shadow(persistM5, () => end + M5);
+  const view = await app.observe({}, 1, cache({ EURUSD: data }), compare);
+  assert.deepEqual((await stored()).map(r => [r.closedAt, r.warmup, r.scoreLive]),
+    [[end - 61 * M5, 60, null], [end, 60, null]]);
+  const fx = view.find(s => s.symbol === 'EURUSD')!;
+  assert.ok(fx.stale && !fx.row);
 });
 
 test('Lỗi IDB không thay đổi store khác, cùng sự kiện có thể thử lại', async () => {
@@ -271,23 +323,77 @@ test('Span live theo timestamp thật sau seed, bỏ giá trùng và trim đúng
   assert.equal(h.spanSec('EURUSD'), 119 * M5 / 1000 + 20);
 });
 
-test('SELL +15/+30 dùng đúng mốc provider, từ chối nguồn giả hoặc tick tương lai', async () => {
+test('SELL dùng nến chứa đích chỉ khi thiếu nến chính và nến thay thế đã đóng', async () => {
   await reset();
   const row = await sample('XAUUSD', end, bars(60, end, i => 200 - i));
   assert.equal(row.dirShadow, 'SELL');
   await persistM5([row], {}, end, 100);
   const target = end + 3 * M5;
-  for (const q of [quote(target + 1), { ...quote(target), sourceName: 'TwelveData' }, { ...quote(target), source: 'OFFLINE' as const }])
-    await persistM5([], { XAUUSD: q }, target, 100);
+  let now = target + M5 - 1;
+  const app = createM5Shadow(persistM5, () => now);
+  const gold = bars(1, target + M5, () => 140);
+  await app.observe({ XAUUSD: quote(now) }, 1, cache({ XAUUSD: gold }, now), compare);
   assert.equal((await stored())[0].markR15, null);
-  await persistM5([], { XAUUSD: quote(target, 140) }, target + 10_000, 100);
-  const later = end + 6 * M5 + 20_000;
-  await persistM5([], { XAUUSD: quote(later, 142) }, later, 100);
+  now++;
+  await app.observe({}, 2, cache({ XAUUSD: gold }, now), compare);
   const [done] = await stored();
   assert.equal(done.markR15, 1 / (1.5 * row.atrAbs));
-  assert.equal(done.markR30, -1 / (1.5 * row.atrAbs));
-  assert.deepEqual([done.markedAt15, done.markedAt30], [target, later]);
-  assert.ok(!done.missed15 && !done.missed30 && done.due === undefined);
+  assert.deepEqual([done.markCandleT, done.markedAt15, done.due], [target, now, end + 6 * M5]);
+});
+
+test('Không chia cho 0 khi riêng ATR hoặc riskUsd1R bằng 0', async () => {
+  await reset();
+  const fx = await sample('EURUSD');
+  await persistM5([{ ...fx, atrAbs: 0 }, { ...fx, symbol: 'USDJPY', riskUsd1R: 0 }],
+    { EURUSD: new Map([[end + 2 * M5, 160]]) }, end + 6 * M5, 100);
+  for (const r of await stored()) assert.ok(r.missed15 && r.missed30 && r.markR15 === null && !r.due);
+});
+
+test('Thiếu +15 vẫn chấm +30, chỉ missed khi quá 24 giờ sau đích', async () => {
+  await reset();
+  const target = end + 3 * M5;
+  await persistM5([await sample('EURUSD')], {}, end, 100);
+  const until = target + 86_400_000;
+  await persistM5([], { EURUSD: new Map([[end + 5 * M5, 160]]) }, until, 100);
+  const [waiting] = await stored();
+  assert.ok(!waiting.missed15 && waiting.due === target && waiting.markR30 !== null);
+  await persistM5([], {}, until + 1, 100);
+  const [expired] = await stored();
+  assert.ok(expired.missed15 && !expired.missed30 && expired.due === undefined);
+  assert.equal(expired.markR30, waiting.markR30);
+});
+
+test('XAG giữ 288 nến đóng, nạp lại sau reload và dùng giá bạc để chấm', async t => {
+  await reset();
+  assert.equal(MIN_TICKS, 4);
+  const key = 'nexuspilot-xag-bars-v1';
+  const data = new Map([[key, JSON.stringify(bars(288, end, () => 40).map(b => ({ ...b, n: 4 })))]]);
+  const prev = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => data.set(k, v),
+  } });
+  t.after(() => { if (prev) Object.defineProperty(globalThis, 'localStorage', prev); else Reflect.deleteProperty(globalThis, 'localStorage'); });
+  let now = end;
+  const app = createM5Shadow(echo, () => now);
+  const initial = data.get(key);
+  for (let i = 0; i < 4; i++) {
+    now = end + i * 20_000;
+    await app.observe({ XAGUSD: quote(now, 41 + i, 'XAGUSD') }, 0, () => null, compare);
+  }
+  assert.equal(data.get(key), initial);
+  now = end + M5;
+  await app.observe({}, 0, () => null, compare);
+  const saved = JSON.parse(data.get(key)!);
+  assert.equal(saved.length, 288);
+  assert.deepEqual(saved[287], { t: end, o: 41, h: 44, l: 41, c: 44, n: 4 });
+  const pending = { ...await sample('XAUUSD', end - 2 * M5), symbol: 'XAGUSD', lastClose: 43 };
+  await persistM5([pending], {}, end - 2 * M5, 1000);
+  const view = await createM5Shadow(persistM5, () => now).observe({}, 0, () => null, compare);
+  const latest = view.find(s => s.symbol === 'XAGUSD')!.row!;
+  assert.ok(latest.hlApprox && latest.n === 4 && latest.warmup === 288);
+  const marked = (await stored()).find(r => r.closedAt === pending.closedAt)!;
+  assert.equal(marked.markR15, 1 / (1.5 * pending.atrAbs));
+  assert.equal(marked.markCandleT, end);
 });
 
 test('Bỏ lỡ trọn một nến XAG không tái sử dụng số tick hoặc điểm của nến trước', async () => {
