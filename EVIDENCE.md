@@ -44,3 +44,15 @@ Tại commit Wave E, lệnh sau trả 0 dòng và mã thoát 1 trên cả hai c�
 ```sh
 git grep -nE 'SCORE_XAUUSD|SCORE_EURUSD|INITIAL_SIGNALS' -- src/ web/src/
 ```
+
+## Đồng bộ D1 · 15/12/2026 · bản vá cục bộ
+
+Đầu vào là ZIP do người dùng cung cấp, chưa có SHA commit của bản vá, chưa push, merge hoặc triển khai.
+
+| Phép kiểm tra | Kết quả | Phạm vi |
+|---|---|---|
+| T × 20 tệp | 249/249 | 236 ca hồi quy và 13 ca đồng bộ Cockpit |
+| `node --test sync-worker/test/api.test.mjs` | 12/12 | Worker với SQLite trong bộ nhớ. Chạy lại 11 ca HTTP qua Wrangler và D1 cục bộ cũng đạt 11/11, không cộng trùng |
+| `tsc --noEmit` và `npm run build` | Đạt ở gốc và web | Bundle không cấu hình đồng bộ `index-DZGxp2Lm.js` ở cả hai cây |
+| `sync-worker/test/browser.py` | Đạt ở cả hai chế độ cấp khóa | Hai hồ sơ Chromium tách biệt, dữ liệu giả, D1 cục bộ. Sau gộp, mỗi hồ sơ có 296 snapshot và 2.636 M5. Đổi vốn khi mất mạng, đóng tab, mở lại và đồng bộ được 10.000 USD trên cả hai |
+| Chưa xác minh | Cloudflare và Render production, CPU 10 ms, hạn mức tiêu thụ thực tế, Telegram live | Xem BAO-CAO-GPT-DONG-BO.md đi kèm ZIP |

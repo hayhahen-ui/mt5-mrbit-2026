@@ -21,6 +21,12 @@
   FLIGHT/CTX/SIG/RADAR/RESEARCH/NEWS/CHART/JOURNAL/LOG/FLOW/HELP.
   ⚠️ Repo có 2 cây trùng `src/` + `web/src/` — sửa một cây phải sửa cây kia
   y hệt (chỉ DashboardStrip.tsx được phép khác). Render build từ `web/`.
+- **Đồng bộ Cockpit qua D1** (gói 15/12/2026, chưa triển khai). Khi cấu hình
+  `VITE_SYNC_URL` và mở khóa, `sync-worker/` là kho chung cho snapshot, M5,
+  Neural, Kaizen, vốn ảo kèm sổ đã đóng và bốn nhóm cài đặt. IndexedDB v5
+  lưu bản đệm, phiên bản, hàng đợi và mốc đọc. Chỉ gộp lịch sử khi bấm nút.
+  Khi chưa cấu hình, giữ chế độ cục bộ. Không đưa khóa vào bản build công khai.
+  GitHub/Drive vẫn dùng để sao lưu. Luồng vị thế đang mở và Telegram giữ nguyên.
 - **API positions** (`api-server/`, Render free): 8 endpoint + /healthz,
   Supabase (positions/account_state/flags/agent_actions/benchmarks/
   kaizen_findings/knowledge, migrations 001–004).
@@ -41,7 +47,7 @@
   chỉ dùng nến đã đóng. Nếu thiếu mốc chung, giá lỗi hoặc quá 35 phút từ thời điểm
   đóng nến thì dùng ER-API DAILY. EURGBP không tốn thêm credit. Giữ chu kỳ TwelveData
   30 phút (key trong localStorage, gói miễn phí 800 credit/ngày, dùng khoảng 480–530).
-- Masterdata: GitHub nhánh `data` (`forex/YYYY-MM-DD.jsonl`, snapshot 15').
+- Sao lưu snapshot và masterdata sẵn có: GitHub nhánh `data` (`forex/YYYY-MM-DD.jsonl`, snapshot 15').
   **KHÔNG merge nhánh `data` vào `main`** (PR từ `data` thì Close, không merge,
   không xóa nhánh `data`) — app đọc thẳng nhánh `data`; merge chỉ làm bẩn
   main + kích deploy thừa (đã lỡ merge PR #26 ngày 11/12/2026, dọn ngay sau).
