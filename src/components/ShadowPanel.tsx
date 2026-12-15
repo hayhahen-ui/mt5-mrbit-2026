@@ -1,3 +1,4 @@
+import { CHANGED } from '../lib/sync/model';
 import { useEffect, useState } from 'react';
 import { idbCount, SHADOW_STORE } from '../lib/idb';
 import { exportM5Shadow } from '../lib/m5ShadowExport';
@@ -7,6 +8,14 @@ import { liveScore, M5, MIN_TICKS, type ShadowStatus } from '../lib/m5Shadow';
 export function ShadowPanel({ rows, error, signals }: { rows: ShadowStatus[]; error: boolean; signals: Record<string, Signal> }) {
   const [now, setNow] = useState(Date.now);
   const [count, setCount] = useState<number | null>(null);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const update = (e: Event) => {
+      if ((e as CustomEvent).detail.kinds.includes('m5')) setRevision(n => n + 1);
+    };
+    window.addEventListener(CHANGED, update);
+    return () => window.removeEventListener(CHANGED, update);
+  }, []);
   const [countError, setCountError] = useState(false);
   const [exportError, setExportError] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -20,7 +29,7 @@ export function ShadowPanel({ rows, error, signals }: { rows: ShadowStatus[]; er
       if (active) { setCount(null); setCountError(true); }
     });
     return () => { active = false; };
-  }, [rows]);
+  }, [rows, revision]);
 
   async function download() {
     if (exporting) return;

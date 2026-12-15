@@ -1,3 +1,4 @@
+import { CHANGED } from '../lib/sync/model';
 import React, { useEffect, useState } from 'react';
 import { Database, Camera, ChevronDown } from 'lucide-react';
 import {
@@ -51,7 +52,11 @@ export const ForexJournalPanel: React.FC = () => {
       setCounts(pointCounts());
       setJournal(getForexJournal());
     }, 60000);
-    return () => clearInterval(id);
+    const refresh = (e: Event) => {
+      if ((e as CustomEvent).detail.kinds.includes('snapshot')) setJournal(getForexJournal());
+    };
+    window.addEventListener(CHANGED, refresh);
+    return () => { clearInterval(id); window.removeEventListener(CHANGED, refresh); };
   }, []);
 
   const handleSnap = () => {

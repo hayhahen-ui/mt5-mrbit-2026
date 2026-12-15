@@ -1,3 +1,4 @@
+import { CHANGED } from '../lib/sync/model';
 import React, { useMemo, useState } from 'react';
 import { Brain, Eye, EyeOff } from 'lucide-react';
 import { Signal, MarketSnapshot } from '../types';
@@ -21,12 +22,23 @@ interface NeuralPanelProps {
 export const NeuralPanel: React.FC<NeuralPanelProps> = ({ signal, snapshot, refreshKey }) => {
   const [mode, setMode] = useState(getNeuralMode());
 
+  const [revision, refresh] = React.useReducer(n => n + 1, 0);
+  React.useEffect(() => {
+    const update = (e: Event) => {
+      const kinds: string[] = (e as CustomEvent).detail.kinds;
+      if (kinds.includes('settings')) setMode(getNeuralMode());
+      if (kinds.includes('neural')) refresh();
+    };
+    window.addEventListener(CHANGED, update);
+    return () => window.removeEventListener(CHANGED, update);
+  }, []);
+
   const latest = useMemo(() => {
     void refreshKey;
     if (!signal) return null;
     return queryNeuralRecords(50).find((r) => r.snapshot.instrument === signal.symbol) || null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signal?.symbol, refreshKey]);
+  }, [signal?.symbol, refreshKey, revision]);
 
   const assessment = latest?.assessment || null;
   const statusText = neuralStatusText(assessment, mode);
