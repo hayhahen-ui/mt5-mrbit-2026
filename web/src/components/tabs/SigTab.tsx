@@ -1,3 +1,4 @@
+import { CHANGED } from '../../lib/sync/model';
 import React, { useState } from 'react';
 import { Sliders, AlertCircle, Newspaper, CheckCircle2, XCircle, Info } from 'lucide-react';
 import { NewsEvent, Asset, MarketSnapshot, Signal, AccountState } from '../../types';
@@ -38,6 +39,14 @@ export const SigTab: React.FC<SigTabProps> = ({
   newsEvents, selectedSymbol, asset, snapshot, signal, account,
 }) => {
   const [toggles, setToggles] = useState<Record<EngineId, boolean>>(() => getEngineToggles());
+
+  React.useEffect(() => {
+    const refresh = (e: Event) => {
+      if ((e as CustomEvent).detail.kinds.includes('settings')) setToggles(getEngineToggles());
+    };
+    window.addEventListener(CHANGED, refresh);
+    return () => window.removeEventListener(CHANGED, refresh);
+  }, []);
 
   const toggle = (id: EngineId) => {
     setToggles(setEngineToggle(id, !toggles[id]));
