@@ -1,3 +1,5 @@
+import { historical, withQueue } from '../sync/model';
+import { enqueue } from '../sync/queue';
 import { db, idbDeleteKeys, neuralClearGeneration, request, transaction } from '../idb';
 import { invalidateColdCount, NEURAL_MAX_RECORDS } from '../neural/repository';
 import { jsonLine, rowHash } from './model';
@@ -83,7 +85,7 @@ export async function deleteVerified(job: Job, payload: Payload) {
 }
 
 export function restoreRows(rows: Row[], expectedEpoch: string) {
-  return transaction([STORE, 'neural'], 'readwrite', async tx => {
+  return transaction(withQueue([STORE, 'neural']), 'readwrite', async tx => {
     await checkEpoch(tx, expectedEpoch);
     const store = tx.objectStore('neural');
     let count = await request(store.count()), added = 0;
@@ -91,6 +93,7 @@ export function restoreRows(rows: Row[], expectedEpoch: string) {
       if (await request(store.getKey(row.id)) !== undefined) continue;
       if (count >= NEURAL_MAX_RECORDS) throw new Error('Kho Neural đã đầy. Có thể tiếp tục khôi phục sau khi xoay.');
       await request(store.add(row));
+      await enqueue(tx, historical('neural', row), true);
       count++; added++;
     }
     return added;
