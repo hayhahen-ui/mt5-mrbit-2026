@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { CandlestickChart, ExternalLink, Calendar, AlertTriangle } from 'lucide-react';
 import { Asset, JournalEntry, NewsEvent } from '../types';
+import { chartSrc } from '../lib/chartSrc';
 import { currenciesForSymbol, ffMarketUrl, newsForSymbol } from '../lib/symbolNews';
 
 interface ChartPanelProps {
@@ -35,11 +36,7 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({ assets, initialSymbol, n
   const symbols = assets.map((a) => a.symbol);
 
   const tvSymbol = TV_SYMBOLS[symbol] || symbol;
-  const src =
-    'https://www.tradingview.com/widgetembed/?' +
-    `symbol=${encodeURIComponent(tvSymbol)}` +
-    '&interval=15&theme=dark&style=1&locale=vi' +
-    '&hide_side_toolbar=0&allow_symbol_change=0&withdateranges=1&show_popup_button=1';
+  const src = chartSrc(tvSymbol);
 
   return (
     <div className="space-y-4">
