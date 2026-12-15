@@ -34,7 +34,7 @@ const stored = (): Promise<ShadowRow[]> => transaction([SHADOW_STORE], 'readonly
   tx => request(tx.objectStore(SHADOW_STORE).getAll()));
 const reset = () => transaction([SHADOW_STORE], 'readwrite', tx => request(tx.objectStore(SHADOW_STORE).clear()));
 
-test('v2 → v3 giữ nguyên kho khác và khóa log theo thời gian + mã', async () => {
+test('v2 → v5 giữ nguyên kho khác và khóa log theo thời gian + mã', async () => {
   const old = indexedDB.open('nexuspilot-v1', 2);
   old.onupgradeneeded = () => {
     for (const name of ['kaizen', 'neural', 'neuralArchive']) {
@@ -43,7 +43,7 @@ test('v2 → v3 giữ nguyên kho khác và khóa log theo thời gian + mã', a
   };
   (await request(old)).close();
   const upgraded = await db();
-  assert.equal(upgraded.version, 4);
+  assert.equal(upgraded.version, 5);
   assert.deepEqual(upgraded.transaction(SHADOW_STORE).objectStore(SHADOW_STORE).keyPath, ['candleT', 'symbol']);
   for (const name of ['kaizen', 'neural', 'neuralArchive'])
     assert.deepEqual(await request(upgraded.transaction(name).objectStore(name).get('safe')), { id: 'safe' });
