@@ -8,10 +8,12 @@ import { crossBars, type TdCache } from './tdStore';
 import type { TdCandle } from './twelvedata';
 
 export const M5 = 300_000;
-export const MIN_TICKS = 10; // 10/15 lần poll danh nghĩa, timestamp nhà cung cấp không trùng.
+// Nến bạc mỏng có thể làm lệch giá đóng, atrAbs và R. H/L vẫn chỉ là xấp xỉ.
+export const MIN_TICKS = 4;
 const MIN_BARS = 60;
-const MAX_LAG = 60_000; // Mark đầu tiên trong [đích, đích + 60s], không dùng tick trước đích.
-const isMetal = (s: string) => s === 'XAUUSD' || s === 'XAGUSD';
+const XAG_KEY = 'nexuspilot-xag-bars-v1';
+const DAY = 24 * 60 * 60_000;
+type Closes = Record<string, Map<number, number>>;
 type Bar = TdCandle & { n?: number };
 type Direction = Signal['direction'];
 type Quotes = Record<string, Quote>;
@@ -54,6 +56,8 @@ export interface ShadowRow extends Comparison {
   riskUsd1R: number;
   costR: number | null;
   netRR: number | null;
+  markSrc: 'candle' | 'live';
+  markCandleT: number | null;
   markR15: number | null;
   markR30: number | null;
   markedAt: number | null;
@@ -99,26 +103,45 @@ export function deriveEURGBP(eur: TdCandle[], gbp: TdCandle[]): TdCandle[] {
   return crossBars(eur.filter(valid), gbp.filter(valid));
 }
 
-function freshMetal(q: Quote | undefined, symbol: string, now: number): q is Quote {
-  return !!q && isMetal(symbol) && q.symbol === symbol && q.source === 'LIVE' && q.sourceName === 'Gold-API'
-    && Number.isFinite(q.price) && q.price > 0 && q.updatedAt > 0 && q.updatedAt <= now && now - q.updatedAt <= MAX_LAG;
+function loadSilver(now: number): Bar[] {
+  try {
+    const data = JSON.parse(localStorage.getItem(XAG_KEY) ?? '[]');
+    return data.filter((b: Bar) => b && valid(b) && b.t + M5 <= now &&
+      Number.isInteger(b.n) && (b.n ?? 0) > 0).slice(-288);
+  } catch { return []; }
 }
 
-// Chỉ XAG, giữ trong RAM của tab. Không ghép tick đến trễ vào nến đã đóng.
-function silverTicks() {
-  const bars: Bar[] = [];
+// Nến đang chạy chỉ ở RAM. Chốt trước khi xét tick mới, kể cả khi poll trống.
+function silverTicks(now: number) {
+  let bars = loadSilver(now);
+  let boundary = Math.floor(now / M5);
+  let current: Bar | undefined;
   let last = 0;
   return {
-    bars,
+    get bars() { return bars; },
     accept(q: Quote | undefined, now: number) {
-      if (!freshMetal(q, 'XAGUSD', now) || q.updatedAt <= last) return;
+      if (Math.floor(now / M5) > boundary) {
+        boundary = Math.floor(now / M5);
+        const merged = new Map<number, Bar>();
+        // Nhiều tab có thể quan sát cùng nến. Không cộng trùng mẫu.
+        for (const b of [...bars, ...loadSilver(now), ...(current ? [current] : [])]) {
+          if ((merged.get(b.t)?.n ?? 0) < (b.n ?? 0)) merged.set(b.t, b);
+        }
+        bars = [...merged.values()].sort((a, b) => a.t - b.t).slice(-288);
+        if (current) {
+          current = undefined;
+          try { localStorage.setItem(XAG_KEY, JSON.stringify(bars)); } catch { /* giữ RAM */ }
+        }
+      }
+      if (!q || q.symbol !== 'XAGUSD' || q.source !== 'LIVE' || q.sourceName !== 'Gold-API' ||
+          !Number.isFinite(q.price) || q.price <= 0 || !(q.updatedAt > last && q.updatedAt <= now) ||
+          now - q.updatedAt > 60_000) return;
       const t = Math.floor(q.updatedAt / M5) * M5;
       if (t + M5 <= now) return;
       last = q.updatedAt;
-      const p = q.price, b = bars[bars.length - 1];
-      if (!b || b.t !== t) {
-        bars.push({ t, o: p, h: p, l: p, c: p, n: 1 });
-        if (bars.length > 289) bars.shift();
+      const p = q.price, b = current;
+      if (!b) {
+        current = { t, o: p, h: p, l: p, c: p, n: 1 };
       } else {
         b.h = Math.max(b.h, p);
         b.l = Math.min(b.l, p);
@@ -128,6 +151,11 @@ function silverTicks() {
     },
   };
 }
+
+const historical: Comparison = {
+  dirLive: null, scoreLive: null, baseLive: null, histLenLive: 0, histSpanSecLive: null,
+  minSinceTdSeed: null, macroScore: null, macroCoverage: 0,
+};
 
 function calculate(symbol: string, bars: Bar[], now: number, live: Comparison): ShadowRow {
   const b = bars[bars.length - 1], closedAt = b.t + M5;
@@ -160,48 +188,65 @@ function calculate(symbol: string, bars: Bar[], now: number, live: Comparison): 
     clv: b.h > b.l ? (2 * b.c - b.h - b.l) / (b.h - b.l) : null,
     dirShadow, baseShadow, macroAdj, scoreShadow, verdictShadow: getVerdict(scoreShadow),
     feeUsd, riskUsd1R, costR, netRR, markR15: null, markR30: null, markedAt: null, markedAt15: null, markedAt30: null,
+    markSrc: 'candle', markCandleT: null,
     missed15: false, missed30: false, due: closedAt + 15 * 60_000,
   };
 }
 
 // R giá có dấu như verifyStore. costR lưu riêng để trừ đúng một lần khi nghiên cứu.
-// Không dùng updatedAt của tdOverride (đóng dấu lại giá cũ) hoặc tỷ giá DAILY.
-function mark(row: ShadowRow, quotes: Quotes, now: number) {
-  const q = quotes[row.symbol];
+// Hai mốc độc lập. markCandleT là t của lần chấm thành công gần nhất.
+function mark(row: ShadowRow, closes: Closes, now: number) {
+  const prices = closes[row.symbol];
   let changed = false;
   for (const m of [15, 30] as const) {
     const field = m === 15 ? 'markR15' : 'markR30';
     const missed = m === 15 ? 'missed15' : 'missed30';
     const target = row.closedAt + m * 60_000;
     if (row[field] !== null || row[missed] || now < target) continue;
-    if (row.dirShadow === 'FLAT' || !row.riskUsd1R || !isMetal(row.symbol) || now > target + MAX_LAG) {
+    const t = prices?.has(target - M5) ? target - M5 : target;
+    const close = prices?.get(t);
+    if (row.dirShadow === 'FLAT' || !row.atrAbs || !row.riskUsd1R) {
       row[missed] = true;
-    } else if (freshMetal(q, row.symbol, now) && q.updatedAt >= target) {
-      row[field] = (row.dirShadow === 'BUY' ? 1 : -1) * (q.price - row.lastClose) / (1.5 * row.atrAbs);
-      row.markedAt = q.updatedAt;
-      row[m === 15 ? 'markedAt15' : 'markedAt30'] = q.updatedAt;
-    } else break;
+    } else if (close !== undefined && t + M5 <= now) {
+      row[field] = (row.dirShadow === 'BUY' ? 1 : -1) * (close - row.lastClose) / (1.5 * row.atrAbs);
+      row.markSrc = 'candle';
+      row.markCandleT = t;
+      row.markedAt = row[m === 15 ? 'markedAt15' : 'markedAt30'] = now;
+    } else if (now > target + DAY) {
+      row[missed] = true;
+    } else continue;
     changed = true;
-    if (m === 15) row.due = row.closedAt + 30 * 60_000;
-    else delete row.due;
   }
+  if (row.markR15 === null && !row.missed15) row.due = row.closedAt + 3 * M5;
+  else if (row.markR30 === null && !row.missed30) row.due = row.closedAt + 6 * M5;
+  else delete row.due;
   return changed;
 }
 
+type Candidate = Pick<ShadowRow, 'symbol' | 'candleT'> & { build(): ShadowRow };
+
 // Khóa chính xếp theo thời gian trước mã. Chấm, dedup và xoay trong một transaction
 // để hai tab không ghi đè mark hoặc xóa nhầm khi quota làm transaction abort.
-export async function persistM5(rows: ShadowRow[], quotes: Quotes, now: number, limit: number) {
+export async function persistM5(rows: ShadowRow[], closes: Closes, now: number, limit: number,
+  history: Candidate[] = []) {
   return transaction([SHADOW_STORE], 'readwrite', async tx => {
     const store = tx.objectStore(SHADOW_STORE);
     const pending: ShadowRow[] = await request(store.index('due').getAll(IDBKeyRange.upperBound(now)));
-    for (const row of pending) if (mark(row, quotes, now)) await request(store.put(row));
-    const saved: ShadowRow[] = [];
+    await Promise.all(pending.filter(row => mark(row, closes, now)).map(row => request(store.put(row))));
     let added = false;
-    for (const row of rows) {
-      const old = await request(store.get([row.candleT, row.symbol]));
-      if (!old) { await request(store.add(row)); added = true; }
-      saved.push(old ?? row);
-    }
+    const save = async (item: ShadowRow | Candidate): Promise<ShadowRow> => {
+      const old = await request(store.get([item.candleT, item.symbol]));
+      if (old) return old;
+      // Chỉ tính lịch sử còn thiếu. Chấm luôn nếu cùng lô đã có giá đích.
+      const row = 'build' in item ? item.build() : item;
+      mark(row, closes, now);
+      await request(store.add(row));
+      added = true;
+      return row;
+    };
+    const saved: ShadowRow[] = [];
+    for (const row of rows) saved.push(await save(row));
+    await Promise.all(history.map(save));
     if (added) {
       const excess = (await request(store.count())) - limit;
       if (excess > 0) {
@@ -214,9 +259,10 @@ export async function persistM5(rows: ShadowRow[], quotes: Quotes, now: number, 
 }
 
 export function createM5Shadow(storage = persistM5, clock = Date.now, limit = 100_000) {
-  const silver = silverTicks();
+  const silver = silverTicks(clock());
   let lastEvent = '';
   let view: ShadowStatus[] = [];
+  let closes: Closes = {};
 
   // Gọi từ poll sẵn có. Chỉ đọc cache khi sang bucket M5 hoặc khi TD vừa seed.
   // Không backfill snapshot live/macro cho các nến đến muộn trong lô TD 30 phút.
@@ -226,42 +272,48 @@ export function createM5Shadow(storage = persistM5, clock = Date.now, limit = 10
     silver.accept(quotes.XAGUSD, now);
     const event = boundary + '/' + revision;
     const rows: ShadowRow[] = [];
+    const history: Candidate[] = [];
     let next = view;
     if (lastEvent !== event) {
+      closes = {};
       const cache = read();
       const td = (s: string) => {
         const cutoff = Math.min(now, cache?.utcAsOf?.[s] ?? 0);
-        return (cache?.candles[s] ?? []).filter(b => valid(b) && b.t + M5 <= cutoff);
+        const bars = (cache?.candles[s] ?? []).filter(b => valid(b) && b.t + M5 <= cutoff);
+        return [...new Map(bars.map(b => [b.t, b])).values()].sort((a, b) => a.t - b.t);
       };
       next = HEATMAP_SYMBOLS.map(symbol => {
-        const source: Bar[] = symbol === 'XAGUSD' ? silver.bars.filter(b => b.t + M5 <= now)
+        const source: Bar[] = symbol === 'XAGUSD' ? silver.bars
           : symbol === 'EURGBP' ? deriveEURGBP(td('EURUSD'), td('GBPUSD')) : td(symbol);
         const latest = source[source.length - 1];
         const closedAt = latest ? latest.t + M5 : null;
-        // Chỉ dùng đoạn liên tục. Gặp nến thiếu, không nén thời gian của ROC/RSI.
-        let start = source.length;
-        while (start > 0 && source.length - start < 288) {
-          const b = source[start - 1];
-          if ((b.n !== undefined && b.n < MIN_TICKS) || (source[start] && source[start].t - b.t !== M5)) break;
-          start--;
+        const prices = closes[symbol] = new Map<number, number>();
+        let warmup = 0;
+        for (let i = 0; i < source.length; i++) {
+          const b = source[i];
+          if (symbol === 'XAGUSD' && (b.n ?? 0) < MIN_TICKS) { warmup = 0; continue; }
+          prices.set(b.t, b.c);
+          if (source[i - 1]?.t !== b.t - M5) warmup = 0;
+          warmup = Math.min(288, warmup + 1);
+          if (warmup < MIN_BARS || i < source.length - 288) continue;
+          if (b === latest && closedAt === boundary) continue;
+          const start = i + 1 - warmup;
+          history.push({ symbol, candleT: b.t,
+            build: () => calculate(symbol, source.slice(start, i + 1), now, historical) });
         }
-        const warmup = source.length - start;
         const emptySilver = symbol === 'XAGUSD' && closedAt !== boundary;
         const status: ShadowStatus = { symbol, closedAt, warmup, n: emptySilver ? 0 : latest?.n ?? null,
           stale: closedAt !== null && closedAt < boundary,
-          missing: emptySilver || !latest || !warmup || (warmup < MIN_BARS && start > 0) };
+          missing: emptySilver || !latest || !warmup || (warmup < MIN_BARS && warmup < source.length) };
         if (status.stale || status.missing || warmup < MIN_BARS) return status;
         const previous = view.find(s => s.symbol === symbol)?.row;
-        if (previous?.closedAt === closedAt) status.row = previous;
-        else {
-          status.row = calculate(symbol, source.slice(start), now, compare(symbol, now));
-          rows.push(status.row);
-        }
+        status.row = previous?.closedAt === closedAt ? previous
+          : calculate(symbol, source.slice(-warmup), now, compare(symbol, now));
+        rows.push(status.row);
         return status;
       });
     }
-    // Luôn xử lý mốc đến hạn kể cả khi poll trống hoặc sau khi tab ngủ.
-    const saved = await storage(rows, quotes, now, limit);
+    const saved = await storage(rows, closes, now, limit, history);
     for (const row of saved) {
       const status = next.find(s => s.symbol === row.symbol);
       if (status) status.row = row;

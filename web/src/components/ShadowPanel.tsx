@@ -65,7 +65,7 @@ export function ShadowPanel({ rows, error, signals }: { rows: ShadowStatus[]; er
       {countError && <p role="alert" className="text-rose-300">Không đếm được bản ghi M5 trong IndexedDB.</p>}
       {exportError && <p role="alert" className="text-rose-300">Không tải được log M5. Hãy thử lại hoặc kiểm tra IndexedDB và quyền tải tệp.</p>}
       <p className="mt-1 text-slate-400">So sánh khi thấy nến đóng. Khi thiếu điểm shadow, cột Live hiện điểm hiện tại. TD cập nhật 30 phút, stale sau 5 phút.
-        ≈ H/L xấp xỉ. XAG cần ≥{MIN_TICKS} mẫu/nến. Cần 60 nến liên tiếp.</p>
+        XAG cần ≥{MIN_TICKS} mẫu/nến. ≈ H/L xấp xỉ. Cần 60 nến liên tiếp. Chấm R theo nến đóng, chờ tối đa 24 giờ sau từng mốc.</p>
       {error && <p role="alert" className="text-rose-300">Lỗi đọc hoặc ghi shadow. Kiểm tra IndexedDB và dung lượng trống.</p>}
       <div className="overflow-x-auto mt-2">
         <table className="w-full whitespace-nowrap text-right tabular-nums">
