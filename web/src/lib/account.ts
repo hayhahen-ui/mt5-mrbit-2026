@@ -1,3 +1,5 @@
+import { single } from './sync/model';
+import { queueLocal } from './sync/queue';
 /**
  * account.ts — Tài khoản VỐN ẢO (paper trading).
  * - Người dùng chọn vốn ban đầu (preset 1K/10K/50K/100K hoặc nhập tay).
@@ -118,6 +120,7 @@ export function loadFeePreset(): FeePreset {
 export function saveFeePreset(p: FeePreset): void {
   try {
     localStorage.setItem(FEE_PRESET_KEY, p);
+    queueLocal(single('fees', p));
   } catch {
     /* bỏ qua */
   }
@@ -271,6 +274,7 @@ export function loadStartBalance(): number {
 export function saveStartBalance(v: number): void {
   try {
     localStorage.setItem(KEY, JSON.stringify({ startBalance: v }));
+    queueLocal(single('capital', { startBalance: v }));
   } catch {
     /* bỏ qua */
   }

@@ -1,3 +1,5 @@
+import { historical, withQueue } from './sync/model';
+import { enqueue } from './sync/queue';
 import type { KaizenRecord } from '../types';
 import { idbDeleteKeys, request, transaction } from './idb';
 import { KAIZEN_KEY } from './kaizen';
@@ -205,7 +207,7 @@ export function restoreKaizen(info: KaizenSummary) {
     const generation = await epoch(JOBS);
     if (!isSummary(info)) throw new Error('Sai định dạng archive Kaizen.');
     const rows = await readBatch(await download(info, config(DATA).folder), info);
-    return transaction([DATA, JOBS], 'readwrite', async tx => {
+    return transaction(withQueue([DATA, JOBS]), 'readwrite', async tx => {
       await checkEpoch(tx, generation, JOBS);
       const cold = tx.objectStore(DATA);
       const seen = new Set<string>();
@@ -217,6 +219,7 @@ export function restoreKaizen(info: KaizenSummary) {
           seen.add(row.id);
           if (await request(cold.getKey(row.id)) !== undefined) return;
           await request(cold.add(row));
+          await enqueue(tx, historical('kaizen', row), true);
           added++;
         }));
       }

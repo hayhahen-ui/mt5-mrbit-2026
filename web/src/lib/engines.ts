@@ -1,3 +1,5 @@
+import { single } from './sync/model';
+import { queueLocal } from './sync/queue';
 /**
  * engines.ts — Trạng thái bật/tắt 3 signal engines (dùng chung giữa UI tab SIG và engine chấm điểm).
  * Lưu localStorage để giữ sau F5. Engine bị tắt → evaluateSignal chặn tín hiệu loại đó.
@@ -47,6 +49,7 @@ export function setEngineToggle(id: EngineId, on: boolean): Record<EngineId, boo
   cur[id] = on;
   try {
     localStorage.setItem(KEY, JSON.stringify(cur));
+    queueLocal(single('engines', cur));
   } catch { /* noop */ }
   return cur;
 }

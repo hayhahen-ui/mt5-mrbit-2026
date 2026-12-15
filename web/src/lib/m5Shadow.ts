@@ -1,3 +1,5 @@
+import { item as syncItem, withQueue } from './sync/model';
+import { enqueue } from './sync/queue';
 import type { Quote, Signal, SignalVerdict } from '../types';
 import { feeRoundTripUsd, pipSizeOf, usdPerPipPerLot } from './account';
 import { HEATMAP_SYMBOLS } from './priceHistory';
@@ -229,10 +231,13 @@ type Candidate = Pick<ShadowRow, 'symbol' | 'candleT'> & { build(): ShadowRow };
 // để hai tab không ghi đè mark hoặc xóa nhầm khi quota làm transaction abort.
 export async function persistM5(rows: ShadowRow[], closes: Closes, now: number, limit: number,
   history: Candidate[] = []) {
-  return transaction([SHADOW_STORE], 'readwrite', async tx => {
+  return transaction(withQueue([SHADOW_STORE]), 'readwrite', async tx => {
     const store = tx.objectStore(SHADOW_STORE);
     const pending: ShadowRow[] = await request(store.index('due').getAll(IDBKeyRange.upperBound(now)));
-    await Promise.all(pending.filter(row => mark(row, closes, now)).map(row => request(store.put(row))));
+    await Promise.all(pending.filter(row => mark(row, closes, now)).map(async row => {
+      await request(store.put(row));
+      await enqueue(tx, syncItem('m5', row));
+    }));
     let added = false;
     const save = async (item: ShadowRow | Candidate): Promise<ShadowRow> => {
       const old = await request(store.get([item.candleT, item.symbol]));
@@ -241,6 +246,7 @@ export async function persistM5(rows: ShadowRow[], closes: Closes, now: number, 
       const row = 'build' in item ? item.build() : item;
       mark(row, closes, now);
       await request(store.add(row));
+      await enqueue(tx, syncItem('m5', row));
       added = true;
       return row;
     };

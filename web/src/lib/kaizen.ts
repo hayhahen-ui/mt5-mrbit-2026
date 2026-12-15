@@ -1,3 +1,6 @@
+import { item, withQueue } from './sync/model';
+import { enqueue, storageFailed } from './sync/queue';
+import { request, transaction } from './idb';
 import { KaizenRecord, KaizenAnalysis, JournalOutcome } from '../types';
 import { idbAdd, idbPut, idbGetAll, idbClear, idbSizeEstimate } from './idb';
 
@@ -73,6 +76,13 @@ export async function migrateKaizenToIdb(): Promise<number> {
   return movedIds.size;
 }
 
+async function writeKaizen(rec: KaizenRecord) {
+  return transaction(withQueue(['kaizen']), 'readwrite', async tx => {
+    await request(tx.objectStore('kaizen').put(rec));
+    await enqueue(tx, item('kaizen', rec));
+  });
+}
+
 export function clearKaizen(): void {
   try {
     localStorage.removeItem(KEY);
@@ -98,7 +108,7 @@ export function appendKaizen(rec: KaizenRecord, dedupMinutes = 15): KaizenRecord
   hot.push(rec);
   saveHot(hot);
   // Ghi lạnh (không chặn luồng chính)
-  idbAdd('kaizen', rec).catch(() => idbPut('kaizen', rec).catch(() => { /* noop */ }));
+  void writeKaizen(rec).catch(storageFailed);
   return rec;
 }
 
@@ -110,7 +120,7 @@ export function linkKaizenOutcome(kaizenId: string, outcome: JournalOutcome, rMu
     rec.outcome = outcome;
     rec.rMultiple = rMultiple;
     saveHot(hot);
-    idbPut('kaizen', rec).catch(() => { /* noop */ });
+    void writeKaizen(rec).catch(storageFailed);
   } else {
     // Bản ghi đã chìm xuống lạnh → cập nhật trực tiếp trong IDB
     idbGetAll<KaizenRecord>('kaizen')
@@ -119,10 +129,10 @@ export function linkKaizenOutcome(kaizenId: string, outcome: JournalOutcome, rMu
         if (c) {
           c.outcome = outcome;
           c.rMultiple = rMultiple;
-          return idbPut('kaizen', c);
+          return writeKaizen(c);
         }
       })
-      .catch(() => { /* noop */ });
+      .catch(storageFailed);
   }
 }
 
