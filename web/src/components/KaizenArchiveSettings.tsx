@@ -59,7 +59,7 @@ export function KaizenArchiveSettings({ settings = false }: { settings?: boolean
 
   return (
     <section aria-label="Archive Kaizen Google Drive" className="glass-panel p-3 space-y-2 text-xs text-slate-300">
-      <h3 className="font-bold text-slate-100">Archive Kaizen · Google Drive</h3>
+      <h3 className="font-bold text-slate-100">Sao lưu lạnh Kaizen · Google Drive (tùy chọn)</h3>
       <p className={(count ?? 0) >= KAIZEN_WARN ? 'text-amber-300' : ''}>
         Kho lạnh {count === undefined ? '…' : fmt(count)} bản · Ngưỡng cảnh báo {fmt(KAIZEN_WARN)} · Lần tải cuối {last}
       </p>
