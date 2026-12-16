@@ -54,10 +54,9 @@ def open_cockpit(page):
     page.on("dialog", lambda dialog: dialog.accept())
     page.on("pageerror", lambda error: ERRORS.append(str(error)))
     page.goto(URL)
-    # In the public-build variant VITE_SYNC_KEY is absent. Enter a local test key in RAM.
-    if os.getenv("TEST_MANUAL_UNLOCK"):
-        page.get_by_label("Khóa đồng bộ").fill(os.environ["LOCAL_TEST_KEY"])
-        page.get_by_role("button", name="Kết nối", exact=True).click()
+    # Enter a local test key in RAM on each page load.
+    page.get_by_label("Khóa đồng bộ").fill(os.environ["LOCAL_TEST_KEY"])
+    page.get_by_role("button", name="Kết nối", exact=True).click()
     ready(page)
 
 
@@ -84,9 +83,55 @@ def manual(page):
 
 
 def migrate(page):
-    page.get_by_role("button", name="Gộp dữ liệu cũ lên D1").click()
+    page.get_by_role("button", name="Gộp dữ liệu cũ").click()
     expect(page.get_by_text("Đã gộp dữ liệu cũ", exact=True)).to_be_visible(timeout=65000)
     ready(page)
+
+
+def stage_v5(page, prefix):
+    # Simulate a quota-blocked v5 tab. Both devices have a shared kaizen ID and
+    # different Neural IDs, and B has a newer outcome than A.
+    page.evaluate("""async prefix => {
+      const db = await new Promise(resolve => {
+        const r = indexedDB.open('nexuspilot-v1');
+        r.onsuccess = () => resolve(r.result);
+      });
+      const tx = db.transaction(['syncOutbox', 'syncState', 'neural', 'kaizen'], 'readwrite');
+      const done = new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = reject; });
+      const id = 'setup-' + prefix;
+      const at = '2026-01-01T00:00:00Z';
+      const updated_at = prefix === 'A' ? 100 : 101;
+      const rows = [
+        { kind: 'kaizen', id: 'K-shared', updated_at, data: { id: 'K-shared', ts: 10, factors: [],
+          snapshot: {session:'London'}, outcome: prefix === 'A' ? 'SL' : 'TP' } },
+        { kind: 'neural', id, updated_at, data: {id, recordedAt: at, assessment: {status:'not_trained'},
+          snapshot:{setupId:id, dedupKey:id, asOf:at, features:{ missing:{} }}}}
+      ];
+      for (const row of rows) {
+        tx.objectStore(row.kind).put(row.data);
+        tx.objectStore('syncOutbox').put(row);
+        tx.objectStore('syncState').put({kind:row.kind, id:row.id, updated_at, rev:0});
+      }
+      await done;
+      db.close();
+    }""", prefix)
+
+
+def archive_state(page):
+    return page.evaluate("""async () => {
+      const db = await new Promise(resolve => {
+        const r = indexedDB.open('nexuspilot-v1');
+        r.onsuccess = () => resolve(r.result);
+      });
+      const read = (store, key) => new Promise(resolve => {
+        const r = db.transaction(store).objectStore(store).get(key);
+        r.onsuccess = () => resolve(r.result);
+      });
+      const result = [(await read('kaizen','K-shared')).outcome, (await read('neural','setup-A')).id,
+        (await read('neural','setup-B')).id, (await read('syncMeta','lastPack')).rev];
+      db.close();
+      return result;
+    }""")
 
 
 def scenario(browser):
@@ -117,6 +162,25 @@ def scenario(browser):
     expect(b.get_by_text("đang: $10,000.00", exact=True)).to_be_visible()
     print("A reopened, B refreshed", check(a), check(b), flush=True)
     expect(b.get_by_role("button", name="BẤM TEST TELEGRAM")).to_be_visible()
+    ca.set_offline(True)
+    cb.set_offline(True)
+    stage_v5(a, "A")
+    stage_v5(b, "B")
+    assert check(a)[2] == check(b)[2] == 2
+    a.close()
+    b.close()
+    ca.set_offline(False)
+    cb.set_offline(False)
+    a, b = ca.new_page(), cb.new_page()
+    open_cockpit(a)
+    open_cockpit(b)
+    manual(a)
+    manual(b)
+    result = archive_state(a)
+    assert result == archive_state(b) and result[:3] == ['TP','setup-A','setup-B'], result
+    assert check(a)[2] == check(b)[2] == 0
+    expect(a.get_by_text("Gói R2 gần nhất #" + str(result[3]), exact=False)).to_be_visible()
+    print("v5 after offline reload, both", result, flush=True)
     assert not ERRORS, ERRORS
     print("PASS", browser.version)
 
