@@ -22,8 +22,8 @@ export const WRITES = [OUT, STATE];
 export const QUEUED = 'cockpit-queued', CHANGED = 'cockpit-pulled', FAILED = 'cockpit-storage-error';
 export const config = {
   url: ((import.meta as any).env?.VITE_SYNC_URL || '').trim().replace(/\/+$/, ''),
-  // Public builds leave this unset. A key entered in the UI lives only in this tab.
-  key: ((import.meta as any).env?.VITE_SYNC_KEY || '').trim(),
+  // Set only by manual unlock in this tab. No build-time secret.
+  key: '',
 };
 export const withQueue = (stores: string[]) => config.url ? [...stores, ...WRITES] : stores;
 
