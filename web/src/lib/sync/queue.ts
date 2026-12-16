@@ -1,3 +1,4 @@
+import { archived } from './pack';
 import { request, transaction } from '../idb';
 import { config, FAILED, OUT, QUEUED, STATE, WRITES, type Row } from './model';
 
@@ -22,8 +23,12 @@ export async function enqueue(tx: IDBTransaction, row: Row, historical = false) 
   // Large payloads already have a native IDB store. Retain a copy only until acknowledged.
   const { kind, id, updated_at } = row;
   const version = { kind, id, updated_at, rev: prev?.rev ?? 0 };
-  await request(state.put(['m5','neural','kaizen'].includes(kind) ? version : { ...version, data: row.data }));
-  await request(out.put(row));
+  await request(state.put(archived(kind) ? version : { ...version, data: row.data }));
+  if (archived(kind)) {
+    const pending = await request(out.get(key));
+    // Never postpone a frequently updated ID. Old v5 entries have no queuedAt and are due now.
+    await request(out.put({ ...row, queuedAt: pending ? pending.queuedAt ?? 0 : Date.now() }));
+  } else await request(out.put(row));
 }
 
 // Narrow write-ahead marker bridges synchronous legacy writers and IDB commit, including reloads.

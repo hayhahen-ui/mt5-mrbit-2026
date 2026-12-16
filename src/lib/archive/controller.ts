@@ -1,3 +1,4 @@
+import { config as sync } from '../sync/model';
 import { idbCount } from '../idb';
 import type { packKaizen, Protection } from '../kaizenArchive';
 import { getDeviceId } from '../groupSync';
@@ -47,6 +48,7 @@ export const packKaizenInWorker: typeof packKaizen = refs => inWorker(refs);
 
 export const currentJob = () => archiveGet<Job>('active');
 export function freeze(manual: boolean) {
+  if (sync.url && !manual) return Promise.resolve(); // R2 active: Drive is manual cold backup only.
   return locked(async () => {
     const active = await currentJob();
     if (active && active.status !== 'deleted') { activity.message = 'Có đợt đang chờ. Bấm Tải lên / tiếp tục.'; return; }

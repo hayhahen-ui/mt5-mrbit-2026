@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import worker from '../sync-worker/src/index.mjs';
-import { database } from '../sync-worker/test/sqlite.mjs';
+import { bucket, database } from '../sync-worker/test/sqlite.mjs';
 import { db, request, SHADOW_STORE, transaction, idbCount } from '../src/lib/idb.ts';
 import { appendKaizen, linkKaizenOutcome, loadKaizen } from '../src/lib/kaizen.ts';
 import { saveStartBalance, loadStartBalance, saveFeePreset, loadFeePreset } from '../src/lib/account.ts';
@@ -26,7 +26,7 @@ Object.defineProperty(globalThis, 'localStorage', { value: {
 Object.defineProperty(globalThis, 'window', { value: new EventTarget() });
 const network = { onLine: true };
 Object.defineProperty(globalThis, 'navigator', { value: network });
-const env = { DB: database(), COCKPIT_ORIGIN: 'https://cockpit.invalid', SYNC_KEY: crypto.randomUUID() };
+const env = { DB: database(), ARCHIVE: bucket(), COCKPIT_ORIGIN: 'https://cockpit.invalid', SYNC_KEY: crypto.randomUUID() };
 const url = 'https://sync.invalid';
 const posted: any[] = [];
 let failure = 0;
@@ -45,10 +45,18 @@ globalThis.fetch = async (input, options) => {
   assert.equal(options?.redirect, 'error');
   const req = new Request(input, options);
   req.headers.set('Origin', env.COCKPIT_ORIGIN);
-  if (options?.body) {
+  if (options?.body instanceof ArrayBuffer) {
+    const json = await new Response(new Blob([options.body]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+    assert.ok(!json.includes(forbidden));
+    const rows = JSON.parse(json);
+    assert.ok(rows.length <= 256);
+    posted.push(...rows);
+    if (failure) return Response.json({}, { status: failure });
+  } else if (options?.body) {
     assert.ok(!String(options.body).includes(forbidden));
     const rows = JSON.parse(String(options.body)).rows;
     assert.ok(rows.length <= 32);
+    assert.ok(rows.every((r: any) => ['settings','snapshot','paper'].includes(r.kind)));
     posted.push(...rows);
     if (failure) return Response.json({}, { status: failure });
   }
@@ -91,10 +99,10 @@ test('initial pull populates native stores and hot readers before migration, exc
   memory.set(keys.engines, JSON.stringify({ SMC: true, TREND: false, MEAN_REV: true, extra: forbidden }));
   await server('paper', [single('capital', { startBalance: 5000 }, 50)]);
   await server('snapshot', [item('snapshot', snap('remote', 8), 8)]);
-  await server('kaizen', [item('kaizen', kaizen('from-server'), 8)]);
-  await server('neural', [item('neural', neural('from-server'), 8)]);
+  env.DB.seed(item('kaizen', kaizen('from-server'), 8));
+  env.DB.seed(item('neural', neural('from-server'), 8));
   await server('settings', [single('fees','raw', 5)]);
-  await server('m5', [item('m5', m5(106), 10)]);
+  env.DB.seed(item('m5', m5(106), 10));
   await syncOnce();
   assert.equal(loadStartBalance(), 5000);
   assert.equal((await get(LEGACY,['paper','capital'])).data.startBalance, 1000);
@@ -123,8 +131,11 @@ test('migration resumes from IDB after a failed upload, paginates, dedups and ne
   assert.ok(p.scanned >= 106);
   assert.equal(await idbCount(SHADOW_STORE), 106);
   assert.equal((await server('snapshot')).rows.length, 2);
-  assert.equal((await server('neural')).rows.length, 3);
-  assert.equal((await server('kaizen')).rows.length, 2);
+  assert.equal((await server('neural')).rows.length, 1); // frozen legacy
+  assert.equal(await idbCount('neural'), 3);
+  assert.ok((await server('manifest')).rows.length);
+  assert.equal((await server('kaizen')).rows.length, 1);
+  assert.equal(await idbCount('kaizen'), 2);
   assert.equal((await server('paper')).rows[0].data.startBalance, 5000);
   assert.ok(await get(LEGACY,['snapshot','legacy']));
   assert.equal(posted.filter(r => r.kind === 'm5').length, 105);
@@ -155,16 +166,18 @@ test('offline writes use real Cockpit writers, one ID per latest edit, retry aft
   assert.match(getStatus().error, /429/);
   assert.equal((await progress()).pending, 9);
   failure = 0;
-  await run();
+  await run(false, true);
   assert.equal(getStatus().error, '');
   assert.equal((await progress()).pending, 0);
   assert.equal((await server('paper')).rows[0].data.startBalance, 9000);
-  assert.equal((await server('kaizen')).rows.find(r => r.id === 'live').data.outcome, 'TP');
+  assert.equal((await get('kaizen','live')).outcome, 'TP');
+  assert.ok((await get(STATE, ['kaizen','live'])).pack);
   assert.equal(getEngineToggles().SMC, false);
   assert.equal(memory.get(keys.mode), 'off');
   assert.equal((await server('settings')).rows.length, 4);
   assert.equal((await server('snapshot')).rows.length, 3);
-  assert.equal((await server('neural')).rows.length, 4);
+  assert.equal(await idbCount('neural'), 4);
+  assert.ok((await get(STATE,['neural','live'])).pack);
 });
 test('marking an existing M5 candle and closing a paper entry enqueue updates', async () => {
   await persistM5([], {}, 117 * 300000, 100000);

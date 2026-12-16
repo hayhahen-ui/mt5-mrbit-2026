@@ -56,3 +56,19 @@ git grep -nE 'SCORE_XAUUSD|SCORE_EURUSD|INITIAL_SIGNALS' -- src/ web/src/
 | `tsc --noEmit` và `npm run build` | Đạt ở gốc và web | Bundle không cấu hình đồng bộ `index-DZGxp2Lm.js` ở cả hai cây |
 | `sync-worker/test/browser.py` | Đạt ở cả hai chế độ cấp khóa | Hai hồ sơ Chromium tách biệt, dữ liệu giả, D1 cục bộ. Sau gộp, mỗi hồ sơ có 296 snapshot và 2.636 M5. Đổi vốn khi mất mạng, đóng tab, mở lại và đồng bộ được 10.000 USD trên cả hai |
 | Chưa xác minh | Cloudflare và Render production, CPU 10 ms, hạn mức tiêu thụ thực tế, Telegram live | Xem BAO-CAO-GPT-DONG-BO.md đi kèm ZIP |
+
+## Cockpit R2 · 15/12/2026 · kiểm chứng cục bộ
+
+Đầu vào là ZIP mang brief ghi mốc main `511da52`. Không có lịch sử Git để đối chiếu mốc này với GitHub. Không push, merge hoặc triển khai.
+
+| Hạng mục | Kết quả đã chạy |
+|---|---|
+| Áp bản vá trên bản giải nén sạch, `npm ci --no-audit --no-fund` ở gốc và web | Đạt. Đã bổ sung các gói CSS thiếu trong lockfile web từ lockfile gốc, không đổi phiên bản đã khóa |
+| T × 21 tệp | 261/261, gồm 13 ca test-cloud-sync và 12 ca test-r2 |
+| `node --test sync-worker/test/*.test.mjs` | 20/20 với SQLite và R2 giả lập. Chạy lại 11 ca API qua Wrangler local đạt 11/11, không cộng trùng |
+| Hai cây, `tsc --noEmit` và `npm run build` | Đạt. Bundle mặc định cùng tên `index-CX3n2Q5F.js`. Bản thử có URL loopback cùng tên `index-BmONx1D9.js`, không chứa chuỗi khóa đồng bộ giả |
+| Chromium 158 với Worker, D1, R2 cục bộ | Hai hồ sơ cùng 296 snapshot, 2.636 M5, vốn 10.000 sau thử offline. Sau nạp hàng chờ v5, cả hai khớp Kaizen TP và hai ID Neural, cùng gói 30, hết hàng chờ |
+| Mô phỏng | Khôi phục 601 bản chờ theo LWW, đọc 22.705 dòng D1 giả theo cơ cấu brief, thử 27.360 bản tạo 144 gói và không ghi thêm dòng nặng vào sync_records |
+| Chưa xác minh | Dữ liệu, quota, CPU, chi phí và mức nén ở production. Relay chỉ thử POST vào máy chủ cục bộ. Không gửi Telegram thật |
+
+Xem BAO-CAO-GPT-R2.md và thư mục kiem-chung kèm ZIP để tái lập.

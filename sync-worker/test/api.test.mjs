@@ -78,7 +78,7 @@ test('a late historical insert is visible after a newer watermark', async () => 
   await ok('snapshot', [snap('late', 1)]);
   assert.deepEqual((await ok('changes?after=' + before)).rows.map(r => r.id), ['late']);
 });
-test('all six types remain separated, including repeated IDs across kinds', async () => {
+test('v1 still reads legacy kinds separately but rejects new per-row archive writes', async () => {
   for (const [kind, id, data] of [
     ['m5', '300000:EURUSD', { candleT: 300000, symbol: 'EURUSD', observedAt: 610000, closedAt: 600000 }],
     ['neural','A', { id: 'A', snapshot: { setupId: 'A', features: { missing: {} }, dedupKey: 'a' }, assessment: {} }],
@@ -86,11 +86,15 @@ test('all six types remain separated, including repeated IDs across kinds', asyn
     ['paper','capital', { startBalance: 5000 }],
     ['settings','fees', { value: 'standard' }],
   ]) {
-    await ok(kind, [{ id, data, updated_at: 5 }]);
+    if (['kaizen','neural','m5'].includes(kind)) {
+      assert.equal((await api(kind, [{ id, data, updated_at: 5 }])).status, 409);
+      if (local) continue;
+      env.DB.seed({ kind, id, data, updated_at: 5 });
+    } else await ok(kind, [{ id, data, updated_at: 5 }]);
     const result = await ok(kind + '?since=4');
     assert.deepEqual(result.rows.map(r => r.data), [data]);
   }
-  assert.equal(new Set((await ok('changes')).rows.map(r => r.kind)).size, 6);
+  assert.equal(new Set((await ok('changes')).rows.map(r => r.kind)).size, local ? 3 : 6);
 });
 test('invalid or duplicate rows reject the entire batch before writing', async () => {
   for (const rows of [[snap('new'), snap('bad', -1)], [snap('new'), snap('new')], [snap('new', Date.now() + 600000)],
@@ -124,6 +128,6 @@ if (!local) test('fails closed on missing secret or database failure, without re
   for (const bindings of [{ ...env, SYNC_KEY: '' }, { ...env, DB: undefined }]) {
     const r = await api('changes', null, {}, 'GET', bindings);
     assert.equal(r.status, 503);
-    assert.deepEqual(await r.json(), { error: 503 });
+    assert.deepEqual(await r.json(), { error: 503, code: bindings.DB ? 'CONFIG' : 'D1_ERROR' });
   }
 });

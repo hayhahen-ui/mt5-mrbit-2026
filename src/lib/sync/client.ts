@@ -1,10 +1,11 @@
+import { checkEntry, makePack, MAX_ROWS, unpack, type Entry } from './pack';
 import { CHANGED, config, FAILED, QUEUED, type Winner } from './model';
-import { applyPage, markSuccess, meta, nextBatch, prepare, progress, stagePage, startMigration } from './store';
+import { applyPage, candidates, markSuccess, meta, nextBatch, prepare, progress, setCacheLimit, stagePage, startMigration, trimCache } from './store';
 
 type Status = Awaited<ReturnType<typeof progress>> & {
   busy: boolean; offline: boolean; error: string; unlocked: boolean;
 };
-let status: Status = { busy: false, pending: 0, last: 0, offline: false, error: '',
+let status: Status = { busy: false, limitNeural: false, nearLimit: false, pending: 0, pack: undefined, archivePending: 0, last: 0, offline: false, error: '',
   migrating: false, migrated: false, scanned: 0, unlocked: !!config.key };
 const subscribers = new Set<() => void>();
 export function subscribe(fn: () => void) { subscribers.add(fn); return () => { subscribers.delete(fn); }; }
@@ -14,24 +15,90 @@ function update(change: Partial<Status>) {
   subscribers.forEach(fn => fn());
 }
 
-async function call(path: string, body?: string) {
+const reasons: Record<string, string> = {
+  D1_QUOTA: 'Hết hạn mức D1 hoặc bị giới hạn tốc độ. Giữ hàng đợi.',
+  R2_QUOTA: 'Hết hạn mức R2 hoặc bị giới hạn tốc độ. Giữ hàng đợi.',
+  D1_ERROR: 'Lỗi D1. Kiểm tra migration và log Worker.',
+  R2_ERROR: 'Lỗi R2. Kiểm tra bucket và log Worker.',
+  CONFIG: 'Worker thiếu cấu hình khóa.',
+  PULL_FIRST: 'Máy khác đang ghi gói. Sẽ tải lại manifest.',
+  BAD_ROW: 'Bản ghi trong gói không hợp lệ. Giữ hàng đợi.',
+};
+
+class SyncError extends Error {
+  constructor(status: number, readonly code: string) {
+    const detail = reasons[code] ?? (status === 401 ? 'Kiểm tra khóa.' : status === 429
+      ? 'Giới hạn tốc độ hoặc quota. Giữ hàng đợi.' : 'Giữ hàng đợi.');
+    super('Đồng bộ HTTP ' + status + ' · ' + detail);
+  }
+}
+
+async function call(path: string, body?: string | ArrayBuffer, binary = false) {
   if (!/^https:\/\/[^/?#@\s]+$/.test(config.url) &&
       !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(config.url)) throw new Error('Kiểm tra VITE_SYNC_URL.');
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(() => controller.abort(), 30000);
   try {
     const response = await fetch(config.url + '/v1/' + path, {
       method: body ? 'POST' : 'GET', credentials: 'omit', redirect: 'error', signal: controller.signal,
-      headers: { 'X-Sync-Key': config.key, ...(body && { 'Content-Type': 'application/json' }) }, body,
+      headers: { 'X-Sync-Key': config.key,
+        ...(body && { 'Content-Type': typeof body === 'string' ? 'application/json' : 'application/gzip' }) }, body,
     });
     if (!response.ok) {
       if (response.status === 401) { config.key = ''; update({ unlocked: false }); }
-      throw new Error('Đồng bộ HTTP ' + response.status + (response.status === 401 ? ' · Kiểm tra khóa.' : ''));
+      const details = await response.json().catch(() => null);
+      throw new SyncError(response.status, details?.code);
     }
+    if (binary) return await response.arrayBuffer();
     const data = await response.json();
     if (!Array.isArray(data?.rows)) throw new Error('Phản hồi đồng bộ không hợp lệ.');
     return data;
   } finally { clearTimeout(timer); }
+}
+
+async function download(entry: Entry): Promise<ArrayBuffer> {
+  checkEntry(entry);
+  return call('packs?id=' + entry.id, undefined, true);
+}
+
+async function pullPacks() {
+  let after = (await meta<Entry>('lastPack'))?.rev ?? 0;
+  for (;;) {
+    const { rows, next, more } = await call('manifest?after=' + after);
+    if (next !== after + rows.length || typeof more !== 'boolean' || (more && !rows.length))
+      throw new Error('Sai mốc manifest R2.');
+    for (const entry of rows as Entry[]) {
+      checkEntry(entry);
+      if (entry.rev !== after + 1) throw new Error('Sai thứ tự gói R2.');
+      if (status.nearLimit && status.limitNeural) await trimCache(download);
+      const bytes = await download(entry);
+      const winners = await unpack(bytes, entry);
+      await applyPage(winners, undefined, entry);
+      after = entry.rev;
+      update(await progress());
+    }
+    if (!more) return after;
+  }
+}
+
+async function pushPacks(force: boolean) {
+  for (;;) {
+    const { after, rows } = await candidates(force);
+    if (!rows.length) return;
+    const pack = await makePack(rows);
+    try {
+      const reply = await call('packs?after=' + after + '&id=' + pack.id, pack.body);
+      const entry: Entry = reply.rows[0];
+      checkEntry(entry);
+      if (reply.rows.length !== 1 || entry.id !== pack.id || entry.count !== pack.count || entry.rev !== after + 1)
+        throw new Error('Máy chủ chưa xác nhận đúng gói R2.');
+      // No ACK-only deletion. Read the published manifest and verify the object first.
+      if (await pullPacks() < entry.rev) throw new Error('Máy chủ chưa công bố gói R2.');
+    } catch (e) {
+      if (e instanceof SyncError && e.code === 'PULL_FIRST' && await pullPacks() > after) continue;
+      throw e;
+    }
+  }
 }
 
 async function pull() {
@@ -51,17 +118,16 @@ async function pull() {
   }
 }
 
-export async function syncOnce() {
+// Manual sync flushes the tail too. Background polls never flush a partial fresh pack.
+export async function syncOnce(force = true) {
   await prepare();
   update(await progress());
   if (!config.key || navigator.onLine === false) return;
   await pull();
-  let pushed = false;
+  let pushed = false, checked = false;
   for (;;) {
     const batch = await nextBatch();
-    if (!batch.length) {
-      if (!await stagePage()) break;
-    } else {
+    if (batch.length) {
       const { rows } = await call(batch[0].kind, JSON.stringify({ rows: batch }));
       if (rows.length !== batch.length || batch.some(b => !rows.some((r: Winner) =>
         r?.kind === b.kind && r.id === b.id && r.updated_at >= b.updated_at))) {
@@ -69,10 +135,15 @@ export async function syncOnce() {
       }
       await applyPage(rows);
       pushed = true;
+    } else {
+      if (!checked) { await pullPacks(); checked = true; }
+      await pushPacks(force || status.migrating);
+      if (!await stagePage()) break;
     }
     update(await progress());
   }
   if (pushed) await pull();
+  if (status.nearLimit && status.limitNeural) await trimCache(download);
   await markSuccess();
   update(await progress());
 }
@@ -86,13 +157,13 @@ function schedule(ms: number) {
   if (retry !== undefined) clearTimeout(retry);
   retry = setTimeout(() => { retry = undefined; void run(); }, ms);
 }
-export function run(migrate = false): Promise<void> {
+export function run(migrate = false, force = false): Promise<void> {
   if (!config.url) return Promise.resolve();
   if (running) return running;
   update({ busy: true, error: '', offline: navigator.onLine === false, unlocked: !!config.key });
   const work = async () => {
     if (migrate) await startMigration();
-    await syncOnce();
+    await syncOnce(force || migrate);
     failures = 0;
   };
   running = (async () => {
@@ -111,10 +182,20 @@ export function run(migrate = false): Promise<void> {
       try { update(await progress()); } catch { storageFailure(); }
       running = null;
       update({ busy: false, offline: navigator.onLine === false });
-      if (subscribers.size && !status.offline && config.key && (failures || status.pending))
-        schedule(failures ? Math.min(300000, 5000 * 2 ** Math.min(failures - 1, 6)) : 1500);
+      if (subscribers.size && !status.offline && config.key) {
+        if (failures) schedule(Math.min(300000, 5000 * 2 ** Math.min(failures - 1, 6)));
+        else if (status.pending > status.archivePending) schedule(1500);
+      }
     });
   return running;
+}
+
+export async function changeCacheLimit(enabled: boolean) {
+  try {
+    await setCacheLimit(enabled);
+    update(await progress());
+    await run();
+  } catch { storageFailure(); }
 }
 
 export function unlock(key: string) {
@@ -136,18 +217,21 @@ export function connect() {
   };
   window.addEventListener(CHANGED, publish);
   const refresh = () => { if (!document.hidden) void run(); };
-  const online = () => { void run(); };
+  const online = () => { void run(false, true); };
   const offline = () => update({ offline: true });
   const queued = () => {
-    if (!running && retry === undefined) schedule(1500);
-    if (!running) void progress().then(update).catch(storageFailure);
+    void progress().then(p => {
+      update(p);
+      if (!running && retry === undefined && config.key && !status.offline &&
+          (p.pending > p.archivePending || p.archivePending >= MAX_ROWS)) schedule(1500);
+    }).catch(storageFailure);
   };
   window.addEventListener(QUEUED, queued);
   window.addEventListener(FAILED, storageFailure);
   window.addEventListener('online', online);
   window.addEventListener('offline', offline);
   document.addEventListener('visibilitychange', refresh);
-  const poll = setInterval(() => { if (retry === undefined && config.key) refresh(); }, 60000);
+  const poll = setInterval(() => { if (retry === undefined && config.key && (!document.hidden || status.pending)) void run(); }, 60000);
   void run();
   return () => {
     peer?.close();

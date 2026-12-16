@@ -1,5 +1,6 @@
+import { archived, MAX_ROWS, PACK_MS, unpack, type Entry } from './pack';
 import { request, SHADOW_STORE, transaction } from '../idb';
-import { invalidateColdCount, NEURAL_MAX_RECORDS } from '../neural/repository';
+import { invalidateColdCount, NEURAL_MAX_RECORDS, NEURAL_WARN_RECORDS } from '../neural/repository';
 import { KEEP_LOCAL_SNAPS, MAX_SNAPS } from '../forexJournal';
 import { enqueue, recoverWrites } from './queue';
 import {
@@ -8,6 +9,8 @@ import {
 } from './model';
 
 const cold = { m5: SHADOW_STORE, kaizen: 'kaizen', neural: 'neural' };
+// v5 keyPath is [kind, id]. The three archive kinds sort before paper/settings/snapshot.
+const archiveRange = () => IDBKeyRange.upperBound(['paper'], true);
 const sources = [LEGACY, ...Object.values(cold)];
 type Job = { index: number; after?: IDBValidKey; scanned: number; done?: boolean };
 export const meta = <T,>(key: string): Promise<T | undefined> =>
@@ -81,17 +84,33 @@ export async function stagePage(): Promise<boolean> {
 }
 
 export async function progress() {
-  return transaction([META, OUT], 'readonly', async tx => {
+  return transaction([META, OUT, 'neural'], 'readonly', async tx => {
     const m = tx.objectStore(META);
     const job: Job | undefined = await request(m.get('job'));
     const last = await request(m.get('last')) ?? 0;
-    return { last, pending: await request(tx.objectStore(OUT).count()),
+    const pack: Entry | undefined = await request(m.get('lastPack'));
+    return { last, pack, limitNeural: !!await request(m.get('limitNeural')),
+      nearLimit: await request(tx.objectStore('neural').count()) >= NEURAL_WARN_RECORDS,
+      pending: await request(tx.objectStore(OUT).count()),
+      archivePending: await request(tx.objectStore(OUT).count(archiveRange())),
       migrating: !!job && !job.done, migrated: !!job?.done, scanned: job?.scanned ?? 0 };
   });
 }
 
+// Read the base in the SAME transaction as the candidates. Even without Web Locks,
+// a competing tab cannot advance the manifest and leave a stale snapshot with a fresh base.
+export async function candidates(force: boolean) {
+  return transaction([META, OUT], 'readonly', async tx => {
+    const current: Entry | undefined = await request(tx.objectStore(META).get('lastPack'));
+    const rows: (Row & { queuedAt?: number })[] =
+      await request(tx.objectStore(OUT).getAll(archiveRange(), MAX_ROWS + 1));
+    const due = rows.some(row => !row.queuedAt || row.queuedAt + PACK_MS <= Date.now());
+    return { after: current?.rev ?? 0, rows: force || due || rows.length >= MAX_ROWS ? rows : [] };
+  });
+}
+
 export async function nextBatch(): Promise<Row[]> {
-  const rows: Row[] = await transaction([OUT], 'readonly', tx => request(tx.objectStore(OUT).getAll(undefined, 32)));
+  const rows: Row[] = await transaction([OUT], 'readonly', tx => request(tx.objectStore(OUT).getAll(IDBKeyRange.lowerBound(['paper']), 32)));
   const result: Row[] = [];
   let bytes = 0;
   for (const row of rows) {
@@ -128,11 +147,17 @@ function project(rows: Winner[]) {
 
 // The cursor, acknowledged versions and native cache share one transaction.
 // An ACK racing a newer local edit never deletes the new outbox entry.
-export async function applyPage(rows: Winner[], next?: number) {
+export async function applyPage(rows: Winner[], next?: number, entry?: Entry) {
   rows.forEach(checkWinner);
   const updated: Winner[] = [];
   await transaction([...sources, META, ...WRITES], 'readwrite', async tx => {
     const state = tx.objectStore(STATE), out = tx.objectStore(OUT), m = tx.objectStore(META);
+    if (entry) {
+      const current: Entry | undefined = await request(m.get('lastPack'));
+      const high = current?.rev ?? 0;
+      if (entry.rev <= high) return;
+      if (entry.rev !== high + 1) throw new Error('Sai mốc manifest R2.');
+    }
     const legacy = tx.objectStore(LEGACY);
     let neuralCount: number | undefined;
     for (const row of rows) {
@@ -140,7 +165,9 @@ export async function applyPage(rows: Winner[], next?: number) {
       const prev = await request(state.get(key));
       const pending: Row | undefined = await request(out.get(key));
       if (pending && pending.updated_at > updated_at) continue;
-      if (!pending && prev?.rev >= rev) continue;
+      // D1 and R2 revisions are separate sequences. Only time is comparable.
+      // Equal timestamps keep the first published value, as in the old SQL UPSERT.
+      if (!pending && prev && (archived(kind) ? prev.updated_at >= updated_at : prev.rev >= rev)) continue;
       if (kind === 'm5' || kind === 'neural' || kind === 'kaizen') {
         const store = tx.objectStore(cold[kind]);
         const old = await request(store.get(kind === 'm5' ? [data.candleT, data.symbol] : id));
@@ -154,10 +181,14 @@ export async function applyPage(rows: Winner[], next?: number) {
           if (neuralCount++ >= NEURAL_MAX_RECORDS) throw new Error('Kho Neural đầy. Hãy xoay kho đã sao lưu.');
         }
         await request(store.put(data));
-        await request(state.put({ kind, id, updated_at, rev }));
+        await request(state.put({ kind, id, updated_at, rev, pack: entry?.id }));
       } else await request(state.put(row));
       if (pending) await request(out.delete(key));
       updated.push(row);
+    }
+    if (entry) {
+      await request(m.put(entry, 'lastPack'));
+      if (updated.some(row => row.kind === 'neural')) await request(m.put(entry, ['cacheNeural', entry.rev]));
     }
     if (next !== undefined) await request(m.put(Math.max(next, await request(m.get('cursor')) ?? 0), 'cursor'));
     // Quota/read errors abort the transaction so this page can be replayed.
@@ -175,4 +206,49 @@ export async function markSuccess() {
   await transaction([OUT, META], 'readwrite', async tx => {
     if (!await request(tx.objectStore(OUT).count())) await request(tx.objectStore(META).put(Date.now(), 'last'));
   });
+}
+
+// Opt-in only. The archive is immutable, but the local copy may have changed.
+// Read and hash the R2 object again before touching any cached data.
+export async function setCacheLimit(enabled: boolean) {
+  await transaction([META], 'readwrite', tx => request(tx.objectStore(META).put(enabled, 'limitNeural')));
+}
+
+export async function trimVerified(entry: Entry, bytes: ArrayBuffer) {
+  const rows = await unpack(bytes, entry);
+  const removed = await transaction([META, 'neural', OUT, STATE], 'readwrite', async tx => {
+    const m = tx.objectStore(META), store = tx.objectStore('neural');
+    const marker = ['cacheNeural', entry.rev];
+    if (!await request(m.get('limitNeural')) || (await request(m.get(marker)))?.id !== entry.id) return 0;
+    const hot = new Set(list(keys.neural).map(r => item('neural', r).id));
+    let count = 0;
+    for (const row of rows) {
+      if (row.kind !== 'neural' || hot.has(row.id)) continue;
+      const key = ['neural', row.id];
+      const state = await request(tx.objectStore(STATE).get(key));
+      if (state?.pack !== entry.id || state.updated_at !== row.updated_at ||
+          await request(tx.objectStore(OUT).getKey(key))) continue;
+      const cached = await request(store.get(row.id));
+      if (!cached || JSON.stringify(cached) !== JSON.stringify(row.data)) continue;
+      await request(store.delete(row.id));
+      count++;
+    }
+    await request(m.delete(marker));
+    return count;
+  });
+  if (removed) await invalidateColdCount();
+  return removed;
+}
+
+export async function trimCache(download: (entry: Entry) => Promise<ArrayBuffer>) {
+  for (;;) {
+    const entry: Entry | undefined = await transaction([META, 'neural'], 'readonly', async tx => {
+      const m = tx.objectStore(META);
+      if (!await request(m.get('limitNeural')) || await request(tx.objectStore('neural').count()) < NEURAL_WARN_RECORDS) return;
+      const range = IDBKeyRange.bound(['cacheNeural', 0], ['cacheNeural', Number.MAX_SAFE_INTEGER]);
+      return (await request(m.getAll(range, 1)))[0];
+    });
+    if (!entry) return;
+    await trimVerified(entry, await download(entry));
+  }
 }

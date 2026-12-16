@@ -12,3 +12,7 @@ database_name = "mrbit-cockpit"
 database_id = "de36f261-4c79-4c89-8716-b7ce9ce6ec00"
 migrations_dir = "migrations"
 # SYNC_KEY is a Worker secret. Never place it in [vars].
+
+[[r2_buckets]]
+binding = "ARCHIVE"
+bucket_name = "mrbit-cockpit-archive"
