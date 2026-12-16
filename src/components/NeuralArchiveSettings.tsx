@@ -51,7 +51,7 @@ export function NeuralArchiveSettings({ settings = false }: { settings?: boolean
   }
   return (
     <section aria-label="Archive Neural Google Drive" className="glass-panel p-3 space-y-2 text-xs text-slate-300">
-      <h3 className="font-bold text-slate-100">Archive Neural · Google Drive</h3>
+      <h3 className="font-bold text-slate-100">Sao lưu lạnh Neural · Google Drive (tùy chọn)</h3>
       <p>Drive {online ? 'đã kết nối' : 'chưa kết nối'} · Đã lưu {summaries.length} đợt,{' '}
         {summaries.reduce((n, r) => n + r.count, 0).toLocaleString('vi-VN')} bản · Lần tải cuối{' '}
         {summaries.length ? new Date(summaries[summaries.length - 1].uploadedAt).toLocaleString('vi-VN') : 'chưa có'}</p>
