@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { AccountState, MarketContextState, Asset } from '../types';
+import { AccountState, Asset } from '../types';
+import type { CandleCountdown } from '../lib/candleCountdown';
 import { ShieldCheck, ShieldAlert, Clock, Calculator, Send, AlertTriangle, X, Wallet } from 'lucide-react';
 import { evalSessions, fmtDur, MARKET_NOTE } from '../lib/sessions';
 import { CAPITAL_PRESETS, fmtUsd, usdPerPipPerLot } from '../lib/account';
@@ -10,7 +11,7 @@ interface LeftDockProps {
   account: AccountState;
   startBalance: number;
   onStartBalanceChange: (v: number) => void;
-  marketContext: MarketContextState;
+  countdown: CandleCountdown | null;
   selectedAsset: Asset;
   onCloseAllPositions: () => void;
   onTestTelegram: () => void;
@@ -24,7 +25,7 @@ export const LeftDock: React.FC<LeftDockProps> = ({
   account,
   startBalance,
   onStartBalanceChange,
-  marketContext,
+  countdown,
   selectedAsset,
   onCloseAllPositions,
   onTestTelegram,
@@ -40,9 +41,6 @@ export const LeftDock: React.FC<LeftDockProps> = ({
   const riskAmount = account.equity * (account.riskPct / 100);
   const pointValue = usdPerPipPerLot(selectedAsset.symbol, selectedAsset.price);
   const calculatedLot = Math.max(0.01, Number(((riskAmount / (slPoints * pointValue))).toFixed(2)));
-
-  const timerMin = Math.floor(marketContext.candleRemainingSec / 60);
-  const timerSec = marketContext.candleRemainingSec % 60;
 
   return (
     <aside className="w-80 bg-[#111625] border-r border-[#1e2b48] h-[calc(100vh-57px)] overflow-y-auto p-4 flex flex-col gap-4 z-40 transition-all duration-300 shadow-2xl">
@@ -190,9 +188,9 @@ export const LeftDock: React.FC<LeftDockProps> = ({
         </div>
 
         <div className="flex items-center justify-between bg-[#0b0f19] p-2 rounded border border-[#1e2b48] text-xs">
-          <span className="text-slate-400">Đóng nến hiện tại:</span>
-          <span className="font-mono font-bold text-sky-400 text-sm">
-            {String(timerMin).padStart(2, '0')}:{String(timerSec).padStart(2, '0')}
+          <span className="text-slate-400">Đóng nến M15</span>
+          <span className={'font-mono font-bold text-sm ' + (!countdown || countdown.urgent ? 'text-amber-300' : 'text-sky-400')}>
+            {countdown?.mmss ?? 'Đóng cửa'}
           </span>
         </div>
       </div>

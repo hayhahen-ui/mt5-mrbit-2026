@@ -35,6 +35,7 @@ import { ShadowPanel } from './components/ShadowPanel';
 import { useMarketData } from './hooks/useMarketData';
 import { SessionClocks } from './components/SessionClocks';
 import { closedMessage, marketClosed, marketStatus } from './lib/sessions';
+import { candleCountdown } from './lib/candleCountdown';
 import { ChartPanel } from './components/ChartPanel';
 import { DashboardStrip } from './components/DashboardStrip';
 import { findLatestKaizenFor, linkKaizenOutcome, clearKaizen, loadKaizen } from './lib/kaizen';
@@ -65,13 +66,16 @@ function loadDefaultAuto(): AutoCloseConfig {
 }
 
 export const App: React.FC = () => {
-  const [marketOpen, setMarketOpen] = useState(() => !marketClosed());
+  const [nowMs, setNowMs] = useState(Date.now);
+  const marketOpen = !marketClosed(new Date(nowMs));
+  const countdown = marketOpen ? candleCountdown(nowMs) : null;
   useEffect(() => {
     let timer: number;
     const refresh = () => {
       window.clearTimeout(timer);
-      setMarketOpen(!marketClosed());
-      timer = window.setTimeout(refresh, 60_000 - Date.now() % 60_000);
+      const now = Date.now();
+      setNowMs(now);
+      timer = window.setTimeout(refresh, 1000 - now % 1000);
     };
     refresh();
     document.addEventListener('visibilitychange', refresh);
@@ -91,6 +95,7 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('idb-upgrade', update);
   }, []);
   const [activeTab, setActiveTab] = useState<TabType>('FLIGHT');
+  const isChart = activeTab === 'CHART';
   const [account, setAccount] = useState<AccountState>(INITIAL_ACCOUNT);
   /** Vốn ảo do người dùng chọn — Balance/Equity tính thật từ sổ + lệnh đang mở */
   const [startBalance, setStartBalance] = useState<number>(() => loadStartBalance());
@@ -150,7 +155,9 @@ export const App: React.FC = () => {
   // Dữ liệu thị trường THẬT (hook tự poll + engine đánh giá tín hiệu)
   const { assets, signals, snapshots, news, newsSource, lastUpdated, shadow } = useMarketData(liveEquity, account.riskPct);
   const [selectedAsset, setSelectedAsset] = useState<Asset>(assets[0]);
-  const [marketContext, setMarketContext] = useState<MarketContextState>(INITIAL_MARKET_CONTEXT);
+  const marketContext: MarketContextState = {
+    ...INITIAL_MARKET_CONTEXT, candleRemainingSec: countdown?.remainingSec ?? 0,
+  };
   const [isDockOpen, setIsDockOpen] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [isMinimized, setIsMinimized] = useState(false);
@@ -265,18 +272,6 @@ export const App: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
-
-  // Đếm ngược nến (giá realtime do useMarketData phụ trách)
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setMarketContext((prev) => ({
-        ...prev,
-        candleRemainingSec: prev.candleRemainingSec > 0 ? prev.candleRemainingSec - 1 : 900
-      }));
-    }, 1000);
-
-    return () => clearInterval(interval);
   }, []);
 
   // Update selectedAsset price in sync
@@ -601,7 +596,8 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#0b0f19] text-slate-100 flex flex-col font-sans">
+    <div className={'min-h-screen bg-[#0b0f19] text-slate-100 flex flex-col font-sans' +
+      (isChart ? ' [&>header]:overflow-x-auto [&>header]:whitespace-nowrap' : '')}>
       {dbBlocked && <div role="alert" className="bg-amber-950 p-2 text-amber-200">Đóng tab cũ để nâng cấp kho Neural.</div>}
       {apiOriginWarn && (
         <div className="mx-3 mt-3 rounded-lg border border-red-500/60 bg-red-950/60 px-4 py-3 text-sm text-red-200">
@@ -689,7 +685,9 @@ export const App: React.FC = () => {
       />
 
       {/* Main Body */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className={isChart
+        ? 'flex-1 flex overflow-hidden max-md:flex-col-reverse max-md:[&>aside]:w-full max-md:[&>aside]:h-auto'
+        : 'flex-1 flex overflow-hidden'}>
         {/* Left Dock (Key K) */}
         <LeftDock
           isOpen={isDockOpen}
@@ -697,7 +695,7 @@ export const App: React.FC = () => {
           account={liveAccount}
           startBalance={startBalance}
           onStartBalanceChange={handleStartBalanceChange}
-          marketContext={marketContext}
+          countdown={countdown}
           selectedAsset={selectedAsset}
           onCloseAllPositions={handleCloseAllPositions}
           onTestTelegram={handleTestTelegram}
@@ -706,9 +704,9 @@ export const App: React.FC = () => {
         />
 
         {/* Content Area */}
-        <main className="flex-1 p-4 md:p-6 overflow-y-auto">
+        <main className={isChart ? 'min-w-0 flex-1 p-2 md:p-3 overflow-y-auto' : 'flex-1 p-4 md:p-6 overflow-y-auto'}>
           {!isMinimized && (
-            <div className="max-w-6xl mx-auto">
+            <div className={isChart ? 'w-full min-w-0' : 'max-w-6xl mx-auto'}>
               {activeTab === 'FLIGHT' && (
                 <FlightTab key={signals[selectedAsset.symbol]?.id ?? selectedAsset.symbol}
                   signal={signals[selectedAsset.symbol]}
@@ -753,7 +751,7 @@ export const App: React.FC = () => {
               )}
               {activeTab === 'NEWS' && <NewsTab newsEvents={news} newsSource={newsSource} />}
               {activeTab === 'RESEARCH' && <ResearchTab signals={signals} />}
-              {activeTab === 'CHART' && <ChartPanel assets={assets} journal={journal} initialSymbol={selectedAsset.symbol} news={news} />}
+              {isChart && <ChartPanel countdown={countdown} assets={assets} journal={journal} initialSymbol={selectedAsset.symbol} news={news} />}
               {activeTab === 'JOURNAL' && legacyPositions.map((p) => (
                 <div key={p.id} className="glass-panel p-3 flex items-center gap-3 text-xs flex-wrap">
                   <strong>{p.symbol} · {p.type} {p.lot} lot · {p.tier}</strong>
