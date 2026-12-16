@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import 'fake-indexeddb/auto';
+import { marketKv } from '../src/lib/marketKv.ts';
 import { db, request, SHADOW_STORE, transaction } from '../src/lib/idb.ts';
 import { createM5Shadow, deriveEURGBP, M5, MIN_TICKS, persistM5, wilder14 } from '../src/lib/m5Shadow.ts';
 import type { Comparison, ShadowRow } from '../src/lib/m5Shadow.ts';
@@ -34,7 +35,7 @@ const stored = (): Promise<ShadowRow[]> => transaction([SHADOW_STORE], 'readonly
   tx => request(tx.objectStore(SHADOW_STORE).getAll()));
 const reset = () => transaction([SHADOW_STORE], 'readwrite', tx => request(tx.objectStore(SHADOW_STORE).clear()));
 
-test('v2 → v5 giữ nguyên kho khác và khóa log theo thời gian + mã', async () => {
+test('v2 → v6 giữ nguyên kho khác và khóa log theo thời gian + mã', async () => {
   const old = indexedDB.open('nexuspilot-v1', 2);
   old.onupgradeneeded = () => {
     for (const name of ['kaizen', 'neural', 'neuralArchive']) {
@@ -43,7 +44,7 @@ test('v2 → v5 giữ nguyên kho khác và khóa log theo thời gian + mã', a
   };
   (await request(old)).close();
   const upgraded = await db();
-  assert.equal(upgraded.version, 5);
+  assert.equal(upgraded.version, 6);
   assert.deepEqual(upgraded.transaction(SHADOW_STORE).objectStore(SHADOW_STORE).keyPath, ['candleT', 'symbol']);
   for (const name of ['kaizen', 'neural', 'neuralArchive'])
     assert.deepEqual(await request(upgraded.transaction(name).objectStore(name).get('safe')), { id: 'safe' });
@@ -53,7 +54,7 @@ test('TD yêu cầu UTC qua hai biên DST Sydney, heatmap dùng đúng t, cache 
   const keys = new Map([['nexuspilot-twelvedata-v1', 'test-key']]);
   const old = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
-    getItem: (k: string) => keys.get(k) ?? null, setItem: (k: string, v: string) => keys.set(k, v),
+    getItem: (k: string) => keys.get(k) ?? null, removeItem: (k: string) => keys.delete(k), setItem: (k: string, v: string) => keys.set(k, v),
   } });
   t.after(() => { if (old) Object.defineProperty(globalThis, 'localStorage', old); else Reflect.deleteProperty(globalThis, 'localStorage'); });
   const dates = ['2026-04-04 15:55:00', '2026-04-04 16:00:00', '2026-10-03 15:55:00', '2026-10-03 16:00:00'];
@@ -67,9 +68,10 @@ test('TD yêu cầu UTC qua hai biên DST Sydney, heatmap dùng đúng t, cache 
   const times = [Date.UTC(2026,3,4,16), Date.UTC(2026,9,3,16)].flatMap(t => [t - M5, t]);
   assert.deepEqual(data.map(c => c.t), times);
   t.mock.method(Date, 'now', () => times[3] + M5);
+  keys.set('nexuspilot-td-candles-v1', JSON.stringify({ candles: { EURUSD: bars() } }));
+  await marketKv.hydrate();
   recordPricePoints('EURUSD', data.map(c => ({ t: c.t, p: c.c })));
   assert.deepEqual(seedPoints('EURUSD').map(p => p.t), times.slice(-2));
-  keys.set('nexuspilot-td-candles-v1', JSON.stringify({ candles: { EURUSD: bars() } }));
   mergeTdCandles('EURUSD', data, 288, times[3]);
   assert.equal(getTdCache()!.candles.EURUSD.length, 4);
   mergeTdCandles('EURUSD', [{ ...data[3], c: 2 }]);
@@ -77,6 +79,7 @@ test('TD yêu cầu UTC qua hai biên DST Sydney, heatmap dùng đúng t, cache 
   const before = [...keys];
   t.mock.method(globalThis.localStorage, 'setItem', () => { throw new DOMException('full', 'QuotaExceededError'); });
   mergeTdCandles('EURUSD', data);
+  await marketKv.td.flush();
   assert.deepEqual([...keys], before);
 });
 
@@ -366,24 +369,21 @@ test('Thiếu +15 vẫn chấm +30, chỉ missed khi quá 24 giờ sau đích', 
 test('XAG giữ 288 nến đóng, nạp lại sau reload và dùng giá bạc để chấm', async t => {
   await reset();
   assert.equal(MIN_TICKS, 4);
-  const key = 'nexuspilot-xag-bars-v1';
-  const data = new Map([[key, JSON.stringify(bars(288, end, () => 40).map(b => ({ ...b, n: 4 })))]]);
-  const prev = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
-    getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => data.set(k, v),
-  } });
-  t.after(() => { if (prev) Object.defineProperty(globalThis, 'localStorage', prev); else Reflect.deleteProperty(globalThis, 'localStorage'); });
+  marketKv.silver.change(() => bars(288, end, () => 40).map(b => ({ ...b, n: 4 })));
+  await marketKv.silver.flush();
+  const storedBars = () => transaction(['kv'], 'readonly', tx => marketKv.silver.read(tx));
   let now = end;
   const app = createM5Shadow(echo, () => now);
-  const initial = data.get(key);
+  const initial = await storedBars();
   for (let i = 0; i < 4; i++) {
     now = end + i * 20_000;
     await app.observe({ XAGUSD: quote(now, 41 + i, 'XAGUSD') }, 0, () => null, compare);
   }
-  assert.equal(data.get(key), initial);
+  assert.deepEqual(await storedBars(), initial);
   now = end + M5;
   await app.observe({}, 0, () => null, compare);
-  const saved = JSON.parse(data.get(key)!);
+  await marketKv.silver.flush();
+  const saved = await storedBars();
   assert.equal(saved.length, 288);
   assert.deepEqual(saved[287], { t: end, o: 41, h: 44, l: 41, c: 44, n: 4 });
   const pending = { ...await sample('XAUUSD', end - 2 * M5), symbol: 'XAGUSD', lastClose: 43 };

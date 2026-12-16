@@ -1,5 +1,6 @@
 import { archived, MAX_ROWS, PACK_MS, unpack, type Entry } from './pack';
-import { request, SHADOW_STORE, transaction } from '../idb';
+import { marketKv } from '../marketKv';
+import { KV, request, SHADOW_STORE, transaction } from '../idb';
 import { invalidateColdCount, NEURAL_MAX_RECORDS, NEURAL_WARN_RECORDS } from '../neural/repository';
 import { KEEP_LOCAL_SNAPS, MAX_SNAPS } from '../forexJournal';
 import { enqueue, recoverWrites } from './queue';
@@ -25,14 +26,18 @@ function list(key: string): any[] {
 // Save the original hot data locally *before* any remote winner can replace it.
 // This does not grant permission to upload historical records.
 export async function prepare() {
+  await marketKv.hydrate();
+  await marketKv.journal.flush();
   await recoverWrites();
-  await transaction([META, LEGACY], 'readwrite', async tx => {
+  await transaction([META, LEGACY, KV], 'readwrite', async tx => {
     const m = tx.objectStore(META), backup = tx.objectStore(LEGACY);
     const bound = await request(m.get('url'));
     if (bound && bound !== config.url) throw new Error('URL đồng bộ đã đổi. Kiểm tra kho trước khi chuyển.');
     if (bound) return;
     for (const kind of ['snapshot','kaizen','neural','paper'] as const) {
-      for (const data of list(kind === 'paper' ? keys.ledger : keys[kind]))
+      const original = kind === 'snapshot' ? await marketKv.journal.read(tx)
+        : list(kind === 'paper' ? keys.ledger : keys[kind]);
+      for (const data of original)
         await request(backup.put(historical(kind, data)));
     }
     for (const id of singles) {
@@ -122,7 +127,7 @@ export async function nextBatch(): Promise<Row[]> {
 }
 
 // Project the winners back into the legacy synchronous readers without calling their writers.
-function project(rows: Winner[]) {
+async function project(tx: IDBTransaction, rows: Winner[]) {
   for (const row of rows) {
     if (row.kind === 'settings' || (row.kind === 'paper' && row.id === 'capital')) {
       const id = row.id as Single;
@@ -133,15 +138,18 @@ function project(rows: Winner[]) {
     const incoming = rows.filter(r => r.kind === kind && !(kind === 'paper' && r.id === 'capital'));
     if (!incoming.length) continue;
     const key = kind === 'paper' ? keys.ledger : keys[kind];
-    const byId = new Map(list(key).map(r => [item(kind, r).id, r]));
+    const current = kind === 'snapshot' ? await marketKv.journal.read(tx) : list(key);
+    const byId = new Map(current.map(r => [item(kind, r).id, r]));
     for (const row of incoming) byId.set(row.id, row.data);
     const ranked = Array.from(byId.values(), data => historical(kind, data))
       .sort((a, b) => a.updated_at - b.updated_at || a.id.localeCompare(b.id));
     const limit = kind === 'neural' ? 200 : kind === 'kaizen' ? 300 :
       kind === 'snapshot' ? MAX_SNAPS : ranked.length;
-    // Preserve all snapshots in IDB. Leave room for new ones in the localStorage window.
+    // Preserve all snapshots in IDB. Leave room for new ones in the hot window.
     const keep = kind === 'snapshot' && ranked.length >= limit ? KEEP_LOCAL_SNAPS : limit;
-    localStorage.setItem(key, JSON.stringify(ranked.slice(-keep).map(r => r.data)));
+    const windowRows = ranked.slice(-keep).map(r => r.data);
+    if (kind === 'snapshot') await marketKv.journal.write(tx, windowRows);
+    else localStorage.setItem(key, JSON.stringify(windowRows));
   }
 }
 
@@ -150,7 +158,13 @@ function project(rows: Winner[]) {
 export async function applyPage(rows: Winner[], next?: number, entry?: Entry) {
   rows.forEach(checkWinner);
   const updated: Winner[] = [];
-  await transaction([...sources, META, ...WRITES], 'readwrite', async tx => {
+  const stores = [...sources, META, ...WRITES];
+  if (rows.some(row => row.kind === 'snapshot')) {
+    await marketKv.hydrate();
+    await marketKv.journal.flush();
+    stores.push(KV);
+  }
+  await transaction(stores, 'readwrite', async tx => {
     const state = tx.objectStore(STATE), out = tx.objectStore(OUT), m = tx.objectStore(META);
     if (entry) {
       const current: Entry | undefined = await request(m.get('lastPack'));
@@ -192,7 +206,7 @@ export async function applyPage(rows: Winner[], next?: number, entry?: Entry) {
     }
     if (next !== undefined) await request(m.put(Math.max(next, await request(m.get('cursor')) ?? 0), 'cursor'));
     // Quota/read errors abort the transaction so this page can be replayed.
-    project(updated);
+    await project(tx, updated);
   });
   if (updated.some(r => r.kind === 'neural')) await invalidateColdCount();
   if (updated.length && typeof window !== 'undefined') {

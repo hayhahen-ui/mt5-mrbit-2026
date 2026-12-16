@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import 'fake-indexeddb/auto';
+import { marketKv } from '../src/lib/marketKv.ts';
 import {
   planRotation, KEEP_LOCAL_SNAPS, MAX_SNAPS, takeForexSnapshot, getForexJournal, journalForExport,
 } from '../src/lib/forexJournal.ts';
 
-const batch = Array.from({ length: MAX_SNAPS }, (_, i) => ({ at: i + 1 }));
+const snapData = { prices: {}, heat: {}, sentiment: {}, newsTop: [], newsHigh: 0 };
+const batch = Array.from({ length: MAX_SNAPS }, (_, i) => ({ ...snapData, at: i + 1 }));
 const rotate = (floor: number, through: number) =>
   planRotation(batch, floor, through, KEEP_LOCAL_SNAPS, MAX_SNAPS);
 
@@ -50,33 +53,21 @@ test('Hai bản cùng mili giây: chỉ xoay bản đã xác minh', () => {
   assert.deepEqual(planRotation(rows, 1, 4, 0, 2, new Set(['old'])), [rows[1]]);
 });
 
-test('Xoay và ghi nguyên tử, file xuất sau xoay gồm 192 bản mới nhất', () => {
-  const key = 'nexuspilot-forex-journal-v1';
-  let data = JSON.stringify(batch);
-  let quotaFull = true;
-  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
-    getItem: (k: string) => k === key ? data : null,
-    setItem: (k: string, v: string) => {
-      if (quotaFull) throw new Error('quota');
-      assert.equal(k, key);
-      data = v;
-    },
-  } });
-  try {
-    const sync = { floorAt: 1, syncedThroughAt: MAX_SNAPS };
-    assert.equal(journalForExport().length, MAX_SNAPS);
-    assert.equal(takeForexSnapshot({}, 0, [], sync), null);
-    assert.deepEqual(getForexJournal(), batch);
-    quotaFull = false;
-    const snap = takeForexSnapshot({}, 0, [], sync);
-    assert.ok(snap);
-    assert.deepEqual(getForexJournal(), [...batch.slice(-192), snap]);
-    assert.deepEqual(journalForExport(), [...batch.slice(-191), snap]);
-  } finally {
-    if (original) Object.defineProperty(globalThis, 'localStorage', original);
-    else Reflect.deleteProperty(globalThis, 'localStorage');
-  }
+test('Xoay và ghi nguyên tử, giữ RAM khi lỗi quota rồi retry đúng một lần', async t => {
+  await marketKv.hydrate();
+  marketKv.journal.change(() => batch);
+  await marketKv.journal.flush();
+  const sync = { floorAt: 1, syncedThroughAt: MAX_SNAPS };
+  assert.equal(journalForExport().length, MAX_SNAPS);
+  const fail = t.mock.method(IDBObjectStore.prototype, 'put', () => { throw new Error('quota'); });
+  const snap = takeForexSnapshot({}, 0, [], sync);
+  assert.ok(snap?.rotated);
+  await assert.rejects(marketKv.journal.flush(), /quota/);
+  assert.deepEqual(getForexJournal(), [...batch.slice(-192), snap]);
+  assert.deepEqual(journalForExport(), [...batch.slice(-191), snap]);
+  fail.mock.restore();
+  await marketKv.journal.flush(true);
+  assert.deepEqual(getForexJournal(), [...batch.slice(-192), snap]);
 });
 
 test('Checkpoint theo file, khôi phục sau lỗi quota và retry không ghi trùng', async () => {
@@ -85,7 +76,9 @@ test('Checkpoint theo file, khôi phục sau lỗi quota và retry không ghi tr
   const originalFetch = globalThis.fetch;
   const first = { at: Date.UTC(2026, 0, 1, 12), backupId: 'a' };
   const second = { at: Date.UTC(2026, 0, 2, 12), backupId: 'b' };
-  const journal = [first, second];
+  const journal = [first, second].map(s => ({ ...snapData, ...s }));
+  marketKv.journal.change(() => journal);
+  await marketKv.journal.flush();
   const files = new Map<string, string>();
   let state: string | null = JSON.stringify({ lastAt: second.at, pushed: 2, lastOk: '' });
   let failSecond = true;
@@ -93,7 +86,7 @@ test('Checkpoint theo file, khôi phục sau lỗi quota và retry không ghi tr
   let successfulPuts = 0;
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
     getItem(k: string) {
-      if (k.includes('journal')) return JSON.stringify(journal);
+      if (k.includes('journal')) throw new Error('legacy journal read');
       if (k.includes('sync')) return state;
       return 'fixture';
     },
@@ -130,7 +123,7 @@ test('Checkpoint theo file, khôi phục sau lỗi quota và retry không ghi tr
     assert.equal(ghSyncStateError(), '');
     assert.equal(ghSyncStatus().lastAt, second.at);
     assert.equal(successfulPuts, 2);
-    journal.push({ at: first.at, backupId: 'clock-rollback' });
+    marketKv.journal.change(a => [...a, { ...snapData, at: first.at, backupId: 'clock-rollback' }]);
     assert.equal((await ghSyncNow()).pushed, 1);
     assert.deepEqual(ghSyncStatus().verified, ['a', 'b', 'clock-rollback']);
   } finally {

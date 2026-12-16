@@ -272,7 +272,8 @@ test('fresh synthetic profile replays the brief counts from D1 then verified R2 
   await syncOnce();
   assert.equal(await meta('cursor'), 22705);
   assert.equal(await head(), 1);
-  assert.equal(JSON.parse(memory.get(keys.snapshot)!).length, 305);
+  assert.equal((await get('kv', 'forex-journal')).length, 305);
+  assert.ok(!memory.has(keys.snapshot));
   assert.equal(await idbCount(SHADOW_STORE), 2839);
   assert.equal(await idbCount('kaizen'), 7102);
   assert.equal(await idbCount('neural'), 12460);

@@ -4,6 +4,7 @@
  * Giữ: cài đặt chế độ neural (shadow on/off).
  */
 
+import { marketKv } from './marketKv';
 import { POSITIONS_KEY } from './positions';
 import { idbClear } from './idb';
 
@@ -13,6 +14,12 @@ export const RESET_KEYS = [
   'nexuspilot-neural-v1',
   POSITIONS_KEY,
 ] as const;
+
+// Chỉ nút xóa kho thị trường mới xóa td-candles, xag-bars, forex-journal và pricehist.
+// Giữ marker đã chuyển, sổ giao dịch, kho lạnh, outbox và cursor đồng bộ.
+export async function resetMarketData(): Promise<void> {
+  await marketKv.clear();
+}
 
 export function resetAllLocalData(): void {
   for (const k of RESET_KEYS) {

@@ -1,14 +1,13 @@
 import { item } from './sync/model';
-import { queueLocal } from './sync/queue';
+import { marketKv } from './marketKv';
 /**
- * forexJournal.ts — NHẬT KÝ DỮ LIỆU FOREX (localStorage).
+ * forexJournal.ts — NHẬT KÝ DỮ LIỆU FOREX (RAM + IndexedDB).
  * Mỗi 15 phút chụp 1 snapshot: giá + heatmap đa khung tự tính + tâm lý MyFxBook + tin HIGH.
  * Khi đầy, chỉ xoay phần lịch sử đã xác minh trên GitHub.
  */
 import { heatmap, HEATMAP_SYMBOLS, HEATMAP_TFS } from './priceHistory';
 import { getCachedOutlook } from './sentiment';
 
-const KEY = 'nexuspilot-forex-journal-v1';
 const SNAP_GAP_MS = 15 * 60_000;
 export const MAX_SNAPS = 672;
 export const KEEP_LOCAL_SNAPS = 192;
@@ -34,13 +33,7 @@ export interface ForexSnap {
   newsTop: string[];
 }
 
-function read(): ForexSnap[] {
-  try {
-    const raw = localStorage.getItem(KEY);
-    const a = raw ? JSON.parse(raw) : [];
-    return Array.isArray(a) ? a : [];
-  } catch { return []; }
-}
+const read = marketKv.journal.get;
 
 /** Trả về các bản cần GIỮ, theo nguyên thứ tự ghi. */
 export function planRotation<T extends { at: number; backupId?: string }>(
@@ -64,7 +57,7 @@ export function getForexJournal(): ForexSnap[] {
 export function journalForExport(): ForexSnap[] {
   const journal = read();
   if (!journal.some((s) => s.rotated)) return journal;
-  return journal.sort((a, b) => a.at - b.at).slice(-KEEP_LOCAL_SNAPS);
+  return journal.slice().sort((a, b) => a.at - b.at).slice(-KEEP_LOCAL_SNAPS);
 }
 
 export function lastSnapAt(): number {
@@ -93,7 +86,7 @@ function buildSnap(prices: Record<string, number>, newsHigh: number, newsTop: st
 /** Chụp snapshot nếu đã quá 15 phút — trả về snap mới hoặc null (đầy kho cũng null). */
 export function maybeForexSnapshot(prices: Record<string, number>, newsHigh: number, newsTop: string[] = [], sync?: BackupWindow): ForexSnap | null {
   if (Date.now() - lastSnapAt() < SNAP_GAP_MS) return null;
-  return takeForexSnapshot(prices, newsHigh, newsTop, sync);
+  return saveSnapshot(buildSnap(prices, newsHigh, newsTop), sync, true);
 }
 
 /** Kho đã chạm ngưỡng xoay chưa? */
@@ -101,30 +94,35 @@ export function isJournalFull(): boolean {
   return read().length >= MAX_SNAPS;
 }
 
-/** Chụp ngay 1 snapshot (nút tay). Xoay và ghi bằng một lần setItem. */
+/** Chụp ngay 1 snapshot (nút tay). Xoay và ghi cùng giao dịch với hàng đợi D1. */
 export function takeForexSnapshot(prices: Record<string, number>, newsHigh: number, newsTop: string[] = [], sync?: BackupWindow): ForexSnap | null {
-  const a = read();
-  const kept = sync && a.length >= MAX_SNAPS
-    ? planRotation(a, sync.floorAt, sync.syncedThroughAt, KEEP_LOCAL_SNAPS, MAX_SNAPS,
-        sync.verified && new Set(sync.verified))
-    : a;
-  if (kept.length >= MAX_SNAPS) return null;
-  const snap = buildSnap(prices, newsHigh, newsTop);
-  if (kept.length < a.length) snap.rotated = true;
-  try { localStorage.setItem(KEY, JSON.stringify([...kept, snap])); }
-  catch { return null; }
-  queueLocal(item('snapshot', snap, snap.at));
-  return snap;
+  return saveSnapshot(buildSnap(prices, newsHigh, newsTop), sync, false);
+}
+
+function saveSnapshot(snap: ForexSnap, sync: BackupWindow | undefined, automatic: boolean) {
+  const verified = sync?.verified && new Set(sync.verified);
+  const after = marketKv.journal.change(a => {
+    if (automatic && a.length && snap.at - a[a.length - 1].at < SNAP_GAP_MS) return a;
+    const kept = sync && a.length >= MAX_SNAPS
+      ? planRotation(a, sync.floorAt, sync.syncedThroughAt, KEEP_LOCAL_SNAPS, MAX_SNAPS, verified)
+      : a;
+    if (kept.length >= MAX_SNAPS) return a;
+    return [...kept, kept.length < a.length ? { ...snap, rotated: true } : snap];
+  }, a => item('snapshot', a[a.length - 1], snap.at));
+  const saved = after[after.length - 1];
+  return saved?.backupId === snap.backupId ? saved : null;
 }
 
 /** Xóa toàn bộ journal — CHỈ gọi khi user bấm nút (sau khi đã xuất). */
 export function clearJournal(): void {
-  try { localStorage.removeItem(KEY); } catch { /* noop */ }
+  // Không xóa snapshot vừa đến từ tab khác sau lúc xác nhận.
+  const confirmed = new Set(read().map(s => s.backupId ?? s.at));
+  marketKv.journal.change(a => a.filter(s => !confirmed.has(s.backupId ?? s.at)));
 }
 
 /** Dung lượng kho (byte, ước tính) */
 export function journalSize(): number {
-  try { return (localStorage.getItem(KEY) || '').length * 2; } catch { return 0; }
+  return marketKv.journal.size;
 }
 
 /** Xu hướng heatmap của 1 mã trong snapshot: số khung xanh - số khung đỏ */

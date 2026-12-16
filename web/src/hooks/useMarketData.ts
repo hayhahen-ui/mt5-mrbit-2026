@@ -351,7 +351,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
       migrateNeuralToIdb().catch(() => { /* noop */ });
       await runTdCycle();
       if (cancelled) return;
-      // Seed warmup engine từ kho giá localStorage — chỉ lấp mã chưa có nến TwelveData
+      // Seed warmup engine từ kho giá đã nạp — chỉ lấp mã chưa có nến TwelveData
       try {
         for (const sym of HEATMAP_SYMBOLS) {
           if (historyRef.current.get(sym).length >= 20) continue;

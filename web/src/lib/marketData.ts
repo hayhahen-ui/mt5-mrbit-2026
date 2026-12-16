@@ -1,4 +1,5 @@
 import { Quote } from '../types';
+import { marketKv } from './marketKv';
 import { getTdCache, pickEurgbpQuote } from './tdStore';
 
 /**
@@ -96,6 +97,7 @@ export async function fetchMetalQuotes(): Promise<Record<string, Quote>> {
 
 /** EURGBP ưu tiên hai nến cùng mốc trong cache TD, dự phòng bằng tỷ giá ngày ER-API. */
 export async function fetchForexQuotes(): Promise<Quote[]> {
+  await marketKv.hydrate();
   const t0 = now();
   try {
     const d = await fetchJson('https://open.er-api.com/v6/latest/USD');
@@ -131,6 +133,7 @@ export async function fetchForexQuotes(): Promise<Quote[]> {
 
 /** Gom giá của 12 mã trong lần mở cockpit. */
 export async function fetchAllQuotes(): Promise<Record<string, Quote>> {
+  await marketKv.hydrate();
   const [quotes, forex] = await Promise.all([fetchMetalQuotes(), fetchForexQuotes()]);
   for (const q of forex) quotes[q.symbol] = q;
   return quotes;

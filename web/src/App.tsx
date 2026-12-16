@@ -3,6 +3,7 @@ import { CHANGED, item, single } from './lib/sync/model';
 import { queueLocal } from './lib/sync/queue';
 import React, { useState, useEffect, useRef } from 'react';
 import { monitorArchives } from './lib/archive/controller';
+import { MARKET_ERROR, marketKv } from './lib/marketKv';
 import { upgradeBlocked } from './lib/idb';
 import { checkApiOrigin, PROD_URL } from './lib/apiHealth';
 import { TabType, Asset, Signal, Position, AccountState, MarketContextState, JournalEntry, JournalOutcome, AutoCloseConfig } from './types';
@@ -65,7 +66,38 @@ function loadDefaultAuto(): AutoCloseConfig {
   }
 }
 
+// Gate the entire tree, including useMarketData initializers, sync and chart readers.
 export const App: React.FC = () => {
+  const [ready, setReady] = useState(false);
+  const [blocked, setBlocked] = useState(upgradeBlocked);
+  const [error, setError] = useState(marketKv.errors);
+  useEffect(() => {
+    let active = true;
+    const status = () => { setBlocked(upgradeBlocked); setError(marketKv.errors()); };
+    window.addEventListener('idb-upgrade', status);
+    window.addEventListener(MARKET_ERROR, status);
+    const stop = marketKv.listen();
+    void marketKv.hydrate().then(() => {
+      if (active) { status(); setReady(true); }
+    });
+    return () => {
+      active = false;
+      stop();
+      window.removeEventListener('idb-upgrade', status);
+      window.removeEventListener(MARKET_ERROR, status);
+    };
+  }, []);
+  return <>
+    {blocked && <div role="alert" className="bg-amber-950 p-2 text-amber-200">Đóng tab cũ để nâng cấp IndexedDB lên v6.</div>}
+    {error && <div role="alert" className="bg-red-950 p-2 text-red-200">
+      Lỗi lưu trữ {error}. Đang giữ dữ liệu trong RAM, tự thử lại sau 15 giây. Đừng tải lại trang.
+      <button className="ml-2 underline" onClick={marketKv.retry}>Thử lại</button>
+    </div>}
+    {ready ? <Cockpit /> : <div role="status" className="p-4 text-sky-300">Đang nạp dữ liệu thị trường…</div>}
+  </>;
+};
+
+const Cockpit: React.FC = () => {
   const [nowMs, setNowMs] = useState(Date.now);
   const marketOpen = !marketClosed(new Date(nowMs));
   const countdown = marketOpen ? candleCountdown(nowMs) : null;
@@ -87,13 +119,7 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const [dbBlocked, setDbBlocked] = useState(upgradeBlocked);
   useEffect(monitorArchives, []);
-  useEffect(() => {
-    const update = () => setDbBlocked(upgradeBlocked);
-    update(); window.addEventListener('idb-upgrade', update);
-    return () => window.removeEventListener('idb-upgrade', update);
-  }, []);
   const [activeTab, setActiveTab] = useState<TabType>('FLIGHT');
   const isChart = activeTab === 'CHART';
   const [account, setAccount] = useState<AccountState>(INITIAL_ACCOUNT);
@@ -551,7 +577,7 @@ export const App: React.FC = () => {
 
   const handleResetAll = () => {
     if (window.confirm(
-      'RESET TOÀN BỘ DỮ LIỆU?\n\nXóa: sổ tín hiệu, nhật ký Kaizen, bản ghi Neural shadow, lệnh đang mở.\nTừ sau reset, mọi thống kê chỉ tính bản ghi thật mới.\n\nNên XUẤT BÁO CÁO HTML trước nếu cần lưu lại.\nHành động không thể hoàn tác.'
+      'RESET GIAO DỊCH? Giữ nguyên 4 kho dữ liệu thị trường.\n\nXóa: sổ tín hiệu, nhật ký Kaizen, bản ghi Neural shadow, lệnh đang mở.\nTừ sau reset, mọi thống kê chỉ tính bản ghi thật mới.\n\nNên XUẤT BÁO CÁO HTML trước nếu cần lưu lại.\nHành động không thể hoàn tác.'
     )) {
       resetAllLocalData();
       markResetTime();
@@ -598,7 +624,6 @@ export const App: React.FC = () => {
   return (
     <div className={'min-h-screen bg-[#0b0f19] text-slate-100 flex flex-col font-sans' +
       (isChart ? ' [&>header]:overflow-x-auto [&>header]:whitespace-nowrap' : '')}>
-      {dbBlocked && <div role="alert" className="bg-amber-950 p-2 text-amber-200">Đóng tab cũ để nâng cấp kho Neural.</div>}
       {apiOriginWarn && (
         <div className="mx-3 mt-3 rounded-lg border border-red-500/60 bg-red-950/60 px-4 py-3 text-sm text-red-200">
           <span className="font-bold">⚠️ SAI URL — API KHÔNG TỒN TẠI:</span> {apiOriginWarn}{' '}

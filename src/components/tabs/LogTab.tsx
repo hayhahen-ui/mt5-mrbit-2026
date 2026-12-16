@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Download, Trash2, BookOpen, FlaskConical, RotateCcw, BarChart3 } from 'lucide-react';
+import { resetMarketData } from '../../lib/reset';
 import { JournalEntry } from '../../types';
 import { calcJournalStats, equityCurve, OUTCOME_META } from '../../lib/journal';
 import { analyzeKaizen, analyzeKaizenFull } from '../../lib/kaizen';
@@ -753,7 +754,17 @@ ${rows}
             className="py-2.5 px-4 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 font-bold text-xs flex items-center gap-2 transition-all"
           >
             <RotateCcw size={14} />
-            RESET TOÀN BỘ
+            RESET GIAO DỊCH
+          </button>
+          <button
+            className="py-2.5 px-4 rounded-xl border border-rose-500/40 text-rose-300 font-bold text-xs"
+            onClick={async () => {
+              if (!confirm('Xóa riêng 4 kho trên máy gồm nến TD, nến bạc, snapshot Forex và lịch sử giá? Snapshot chưa sao lưu sẽ mất. Giữ sổ giao dịch và vị thế.')) return;
+              try { await resetMarketData(); alert('Đã xóa 4 kho thị trường. Giá mới sẽ tiếp tục được ghi.'); }
+              catch { alert('Chưa xóa được 4 kho. Kiểm tra lỗi lưu trữ rồi thử lại.'); }
+            }}
+          >
+            XÓA 4 KHO THỊ TRƯỜNG
           </button>
         </div>
       </div>

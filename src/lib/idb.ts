@@ -8,7 +8,8 @@
 import { LEGACY, META, OUT, STATE } from './sync/model';
 
 const DB_NAME = 'nexuspilot-v1';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
+export const KV = 'kv';
 export type JobStore = 'neuralArchive' | 'kaizenArchive';
 export const SHADOW_STORE = 'm5ShadowLog';
 export let upgradeBlocked = false;
@@ -29,6 +30,7 @@ function openDb(): Promise<IDBDatabase> {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
+      if (!db.objectStoreNames.contains(KV)) db.createObjectStore(KV);
       for (const name of [OUT, STATE, LEGACY]) {
         if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: ['kind', 'id'] });
       }
@@ -52,6 +54,7 @@ function openDb(): Promise<IDBDatabase> {
       blocked(false);
       const connection = req.result;
       connection.onversionchange = () => { connection.close(); dbPromise = null; };
+      connection.onclose = () => { dbPromise = null; };
       resolve(connection);
     };
     req.onerror = () => reject(req.error || new Error('Không mở được IndexedDB.'));
@@ -158,11 +161,12 @@ export async function idbSizeEstimate(store: 'kaizen' | 'neural'): Promise<{ cou
 }
 
 /** Dung lượng ước tính trình duyệt cấp cho origin này (navigator.storage). */
-export async function storageQuota(): Promise<{ quota: number; usage: number } | null> {
+export async function storageQuota(): Promise<{ quota: number; usage: number; indexedDB?: number } | null> {
   try {
     if (!navigator.storage?.estimate) return null;
     const e = await navigator.storage.estimate();
-    return { quota: e.quota || 0, usage: e.usage || 0 };
+    const details = (e as StorageEstimate & { usageDetails?: { indexedDB?: number } }).usageDetails;
+    return { quota: e.quota || 0, usage: e.usage || 0, indexedDB: details?.indexedDB };
   } catch {
     return null;
   }
