@@ -21,12 +21,16 @@
   FLIGHT/CTX/SIG/RADAR/RESEARCH/NEWS/CHART/JOURNAL/LOG/FLOW/HELP.
   ⚠️ Repo có 2 cây trùng `src/` + `web/src/` — sửa một cây phải sửa cây kia
   y hệt (chỉ DashboardStrip.tsx được phép khác). Render build từ `web/`.
-- **Đồng bộ Cockpit qua D1** (gói 15/12/2026, chưa triển khai). Khi cấu hình
-  `VITE_SYNC_URL` và mở khóa, `sync-worker/` là kho chung cho snapshot, M5,
-  Neural, Kaizen, vốn ảo kèm sổ đã đóng và bốn nhóm cài đặt. IndexedDB v5
-  lưu bản đệm, phiên bản, hàng đợi và mốc đọc. Chỉ gộp lịch sử khi bấm nút.
-  Khi chưa cấu hình, giữ chế độ cục bộ. Không đưa khóa vào bản build công khai.
-  GitHub/Drive vẫn dùng để sao lưu. Luồng vị thế đang mở và Telegram giữ nguyên.
+- **Đồng bộ Cockpit D1 + R2** (bản vá 15/12/2026, chưa triển khai).
+  Đặt `VITE_SYNC_URL` và nhập khóa bằng tay từng tab. Chỉ Worker có secret
+  `SYNC_KEY`. D1 ghi snapshot, paper, settings, danh mục gói và khóa ghi.
+  Đọc tiếp lịch sử v1 qua `changes`, không ghi thêm từng bản nặng vào D1.
+  R2 riêng tư dùng chung chứa gói gzip Neural, Kaizen và M5 theo SHA-256.
+  Mỗi hồ sơ gom khoảng 10 phút, tối đa 256 bản và 768 KiB trước nén.
+  IndexedDB v5 giữ nguyên outbox và cursor D1. Chỉ chốt mốc gói sau khi
+  kiểm tra lại object từ manifest. Lịch sử cục bộ gộp một lần có xác nhận.
+  Khi không có URL, giữ chế độ cục bộ. Drive là sao lưu lạnh tùy chọn.
+  Luồng vị thế đang mở và Telegram giữ nguyên. Xem `docs/PLAN-R2.md` và `EVIDENCE.md`.
 - **API positions** (`api-server/`, Render free): 8 endpoint + /healthz,
   Supabase (positions/account_state/flags/agent_actions/benchmarks/
   kaizen_findings/knowledge, migrations 001–004).
@@ -54,7 +58,10 @@
   Local (localStorage/IndexedDB) là cache xoay vòng — chỉ xóa phần đã xác minh
   có trên GitHub. PAT fine-grained (Contents RW, chỉ repo này) nằm localStorage
   `nexuspilot-gh-pat-v1`; auto-sync chạy khi tab mở.
-- Neural giữ 200 bản nóng, trần IDB 200.000. Khi kết nối Drive và có từ 150.000 bản lạnh,
+- Neural giữ 200 bản nóng, trần IDB 200.000. Khi dùng R2, từ 160.000 bản có thể bật
+  thu gọn cache, chỉ dọn bản Neural lạnh đã tải lại, kiểm SHA-256 và khớp nội dung,
+  không có bản chờ. Phân tích cục bộ chỉ đọc phần còn trên máy.
+  Khi không cấu hình R2, nếu kết nối Drive và có từ 150.000 bản lạnh,
   đóng gói 50.000 bản cũ nhất. HELP/CTX cho đóng gói tay và tải lên. Chỉ xóa theo ID
   sau khi xác minh size + MD5, ghi manifest và checkpoint. Token GIS chỉ ở RAM.
   Folder Drive là sổ cái, manifest theo thiết bị. HELP khôi phục từng đợt, dedup ID.
