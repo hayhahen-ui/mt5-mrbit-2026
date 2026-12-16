@@ -172,7 +172,7 @@ export function SmcMapPanel({ symbol, journal }: { symbol: string; journal: Jour
   const ob = map?.zones.filter(z => z.kind === 'OB').length ?? 0;
   const trade = map?.trade;
   return (
-    <section className="glass-panel p-4 space-y-3 text-xs text-slate-300" aria-label="Bản đồ SMC khung 15m">
+    <section className="glass-panel w-full min-w-0 py-3 space-y-3 text-xs text-slate-300 [&>div]:px-3" aria-label="Bản đồ SMC khung 15m">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-bold text-slate-100">Bản đồ SMC khung 15m</h3>
         <span className="font-mono text-sky-300">{symbol} · {full.length} nến</span>
@@ -186,16 +186,16 @@ export function SmcMapPanel({ symbol, journal }: { symbol: string; journal: Jour
         <span>Entry/SL/TP · lệnh đã đóng</span>
       </div>
       {map ? <>
-        <canvas ref={canvas} className="block w-full h-[360px] rounded-lg bg-[#080c14] font-mono"
+        <canvas ref={canvas} className="block w-full h-[360px] bg-[#080c14] font-mono"
           role="img" aria-label={'Bản đồ SMC ' + symbol + ' M15, giờ Việt Nam'} />
         <p className="sr-only">{full.length} nến hoàn chỉnh, {ob} OB, {map.zones.length - ob} FVG,
           {' '}{map.levels.length} mức EQH/EQL. POC {map.poc === null ? 'không xác định' : price(symbol, map.poc)}.</p>
-        {trade && <p className="font-mono">Đóng {stamp(Date.parse(trade.closeTime))} · Entry {price(symbol, trade.entryPrice)}
+        {trade && <p className="px-3 font-mono">Đóng {stamp(Date.parse(trade.closeTime))} · Entry {price(symbol, trade.entryPrice)}
           {' · '}SL {price(symbol, trade.stopLoss)} · TP {price(symbol, trade.takeProfit)}</p>}
-      </> : <p className="rounded-lg bg-slate-950/50 p-5 text-center text-amber-300">
+      </> : <p className="mx-3 rounded-lg bg-slate-950/50 p-5 text-center text-amber-300">
         Thiếu dữ liệu · chưa đủ nến M15 ({full.length}/{MIN_M15})
       </p>}
-      <p className="text-[11px] text-slate-400">Chỉ hiển thị, không tham gia quyết định giao dịch.
+      <p className="px-3 text-[11px] text-slate-400">Chỉ hiển thị, không tham gia quyết định giao dịch.
         POC là proxy theo biên độ nến, không phải volume thật.</p>
     </section>
   );

@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { CandlestickChart, ExternalLink, Calendar, AlertTriangle } from 'lucide-react';
 import { Asset, JournalEntry, NewsEvent } from '../types';
+import type { CandleCountdown } from '../lib/candleCountdown';
+import { fmtTimeVN } from '../lib/sessions';
 import { chartSrc } from '../lib/chartSrc';
 import { SmcMapPanel } from './SmcMapPanel';
 import { currenciesForSymbol, ffMarketUrl, newsForSymbol } from '../lib/symbolNews';
@@ -8,6 +10,7 @@ import { currenciesForSymbol, ffMarketUrl, newsForSymbol } from '../lib/symbolNe
 interface ChartPanelProps {
   assets: Asset[];
   journal: JournalEntry[];
+  countdown: CandleCountdown | null;
   initialSymbol: string;
   news?: NewsEvent[];
 }
@@ -32,7 +35,7 @@ const TV_SYMBOLS: Record<string, string> = {
  * Biểu đồ TradingView nhúng trực tiếp (Advanced Chart) — dữ liệu realtime từ TradingView.
  * Marker Entry/SL/TP của từng lệnh xem trong tab SỔ LỆNH.
  */
-export const ChartPanel: React.FC<ChartPanelProps> = ({ assets, journal, initialSymbol, news = [] }) => {
+export const ChartPanel: React.FC<ChartPanelProps> = ({ assets, journal, initialSymbol, countdown, news = [] }) => {
   const [symbol, setSymbol] = useState(initialSymbol);
   const symbols = assets.map((a) => a.symbol);
 
@@ -40,16 +43,16 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({ assets, journal, initial
   const src = chartSrc(tvSymbol);
 
   return (
-    <div className="space-y-4">
+    <div className="w-full min-w-0 space-y-2 md:space-y-3">
       {/* Chọn mã */}
-      <div className="glass-panel p-4 flex flex-wrap items-center gap-2">
+      <div className="glass-panel w-full min-w-0 p-2 md:p-3 flex flex-wrap items-center gap-1.5">
         <CandlestickChart size={16} className="text-sky-400" />
         <span className="text-xs font-bold text-slate-300 mr-1">BIỂU ĐỒ</span>
         {symbols.map((s) => (
           <button
             key={s}
             onClick={() => setSymbol(s)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold border transition-all ${
+            className={`px-2 md:px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold border transition-all ${
               symbol === s
                 ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
                 : 'bg-[#0b0f19] border-[#1e2b48] text-slate-400 hover:text-slate-200'
@@ -69,23 +72,35 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({ assets, journal, initial
       </div>
 
       {/* Chart TradingView */}
-      <div className="glass-panel p-4 space-y-2">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono">
+      <div className="glass-panel w-full min-w-0 overflow-hidden">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 md:px-4 text-xs font-mono">
           <span className="font-bold text-slate-100 text-sm">#{symbol}</span>
           <span className="text-[10px] text-slate-500">
             Dữ liệu realtime: TradingView ({tvSymbol}) · nến 15m
           </span>
         </div>
-        <div className="w-full bg-[#080c14] rounded-lg border border-[#1e2b48] overflow-hidden">
-          <iframe
-            key={tvSymbol}
-            title={`TradingView chart ${symbol}`}
-            src={src}
-            style={{ width: '100%', height: 600, border: 0 }}
-            allowFullScreen
-          />
+        <iframe
+          key={tvSymbol}
+          title={`TradingView chart ${symbol}`}
+          src={src}
+          className="block w-full border-0 bg-[#080c14] h-[clamp(26rem,68dvh,68rem)] min-h-[26rem] md:min-h-[30rem] xl:min-h-[34rem]"
+          allowFullScreen
+        />
+        <div className="flex w-full min-w-0 items-center gap-2 md:gap-3 border-y border-[#1e2b48] bg-[#0d1525] px-3 py-2 md:px-4 text-xs">
+          <span className="rounded bg-sky-400/10 px-1.5 py-0.5 font-mono font-bold text-sky-300">M15</span>
+          {countdown ? <>
+            <span className="text-slate-300">Đóng lúc {fmtTimeVN(new Date(countdown.closesAt))} VN</span>
+            <div aria-hidden="true" className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-slate-700">
+              <div className={countdown.urgent ? 'h-full bg-amber-400' : 'h-full bg-sky-400'}
+                style={{ width: `${countdown.progress * 100}%` }} />
+            </div>
+            <span role="timer" aria-label="Thời gian còn lại đến khi đóng nến M15"
+              className={'font-mono text-sm font-bold tabular-nums ' + (countdown.urgent ? 'text-amber-300' : 'text-sky-300')}>
+              {countdown.mmss}
+            </span>
+          </> : <span className="font-semibold text-amber-300">Thị trường đóng cửa</span>}
         </div>
-        <div className="text-[10px] text-slate-500 font-mono">
+        <div className="px-3 py-2 md:px-4 text-[10px] text-slate-500 font-mono">
           Marker Entry/SL/TP của từng lệnh xem trong tab SỔ LỆNH · Nếu chart không tải, kiểm tra mạng có mở được tradingview.com không.
         </div>
       </div>
