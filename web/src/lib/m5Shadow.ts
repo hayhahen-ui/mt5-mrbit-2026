@@ -113,6 +113,10 @@ function loadSilver(now: number): Bar[] {
   } catch { return []; }
 }
 
+export function readSilverBars(now: number): readonly TdCandle[] {
+  return loadSilver(now).filter(b => (b.n ?? 0) >= MIN_TICKS);
+}
+
 // Nến đang chạy chỉ ở RAM. Chốt trước khi xét tick mới, kể cả khi poll trống.
 function silverTicks(now: number) {
   let bars = loadSilver(now);

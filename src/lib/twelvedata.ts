@@ -75,7 +75,7 @@ async function tdCall(endpoint: string, params: Record<string, string>): Promise
 }
 
 /** Nến 5m thật cho 1 mã — 1 credit. */
-export async function tdCandles(symbol: string, outputsize = 96): Promise<TdCandle[]> {
+export async function tdCandles(symbol: string, outputsize = 288): Promise<TdCandle[]> {
   const tdSym = TD_SYMBOLS[symbol];
   if (!tdSym) throw new Error(`Mã ${symbol} không hỗ trợ TwelveData.`);
   if (!tdHasQuota(1)) throw new Error('Hết quota TwelveData hôm nay (giữ biên 750/800).');
