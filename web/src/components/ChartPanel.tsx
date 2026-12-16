@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CandlestickChart, ExternalLink, Calendar, AlertTriangle } from 'lucide-react';
 import { Asset, JournalEntry, NewsEvent } from '../types';
 import { chartSrc } from '../lib/chartSrc';
+import { SmcMapPanel } from './SmcMapPanel';
 import { currenciesForSymbol, ffMarketUrl, newsForSymbol } from '../lib/symbolNews';
 
 interface ChartPanelProps {
@@ -31,7 +32,7 @@ const TV_SYMBOLS: Record<string, string> = {
  * Biểu đồ TradingView nhúng trực tiếp (Advanced Chart) — dữ liệu realtime từ TradingView.
  * Marker Entry/SL/TP của từng lệnh xem trong tab SỔ LỆNH.
  */
-export const ChartPanel: React.FC<ChartPanelProps> = ({ assets, initialSymbol, news = [] }) => {
+export const ChartPanel: React.FC<ChartPanelProps> = ({ assets, journal, initialSymbol, news = [] }) => {
   const [symbol, setSymbol] = useState(initialSymbol);
   const symbols = assets.map((a) => a.symbol);
 
@@ -88,6 +89,8 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({ assets, initialSymbol, n
           Marker Entry/SL/TP của từng lệnh xem trong tab SỔ LỆNH · Nếu chart không tải, kiểm tra mạng có mở được tradingview.com không.
         </div>
       </div>
+
+      <SmcMapPanel symbol={symbol} journal={journal} />
 
       {/* Lịch kinh tế riêng cho mã — không pha loãng bởi tin chung */}
       <SymbolNewsPanel symbol={symbol} news={news} />

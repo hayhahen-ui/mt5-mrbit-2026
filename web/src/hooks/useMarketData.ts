@@ -159,10 +159,12 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
       const sym = TD_LIST[i];
       try {
         const requestedAt = Date.now();
-        const candles = await tdCandles(sym, 96);
-        if (candles.length >= 5) {
-          mergeTdCandles(sym, candles, 288, requestedAt);
+        const batch = await tdCandles(sym);
+        if (batch.length >= 5) {
+          mergeTdCandles(sym, batch, 288, requestedAt);
           tdRevision.current++;
+          // Cache đủ 288 M5 cho CHART, giữ nguyên 96 mẫu cho heatmap và engine.
+          const candles = batch.slice(-96);
           recordPricePoints(sym, candles.map((c) => ({ t: c.t, p: c.c })));
           const closes = candles.map((c) => c.c);
           historyRef.current.seed(sym, closes, candles.map(c => c.t));
