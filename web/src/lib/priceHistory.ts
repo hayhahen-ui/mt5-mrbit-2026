@@ -1,44 +1,39 @@
 /**
- * priceHistory.ts — Lịch sử giá có timestamp (localStorage) để tự tính
+ * priceHistory.ts — Lịch sử giá có timestamp (RAM + IndexedDB) để tự tính
  * heatmap đa khung (thay cho MyFxBook heat-map bị Cloudflare chặn).
  * - recordPrices: ghi nhận mỗi khi có quote thật (giới hạn 60s/mã).
  * - mtfChange/heatmap: % thay đổi giá so với 5m/15m/1h/4h/24h trước.
  */
 import { INITIAL_ASSETS } from '../data/mockData';
+import { marketKv } from './marketKv';
 
-const KEY = 'nexuspilot-pricehist-v1';
 const MIN_GAP_MS = 60_000;          // tối đa 1 điểm/phút/mã
 const KEEP_MS = 30 * 3600_000;      // giữ 30 giờ
 const MAX_POINTS = 1500;            // trần an toàn/mã
 
 interface Pt { t: number; p: number }
-type Hist = Record<string, Pt[]>;
+export type Hist = Record<string, Pt[]>;
 
 export const HEATMAP_SYMBOLS = INITIAL_ASSETS.map((asset) => asset.symbol);
 export const HEATMAP_TFS = [5, 15, 60, 240, 1440]; // phút
 export const HEATMAP_TF_LABELS: Record<number, string> = { 5: '5m', 15: '15m', 60: '1h', 240: '4h', 1440: '24h' };
 
-function read(): Hist {
-  try {
-    const raw = localStorage.getItem(KEY);
-    const o = raw ? JSON.parse(raw) : {};
-    return typeof o === 'object' && o ? o : {};
-  } catch { return {}; }
-}
-
-function write(h: Hist) {
-  try { localStorage.setItem(KEY, JSON.stringify(h)); } catch { /* bỏ qua */ }
-}
+const read = marketKv.prices.get;
+export const priceHistoryForExport = read;
 
 /** Ghi giá mới — chỉ gọi khi có quote thật (dataSource !== OFFLINE). */
 export function recordPrices(prices: Record<string, number>): void {
   if (!prices || Object.keys(prices).length === 0) return;
   const now = Date.now();
-  const h = read();
+  marketKv.prices.change(base => append(base, prices, now));
+}
+
+function append(base: Hist, prices: Record<string, number>, now: number) {
+  const h = { ...base };
   let changed = false;
   for (const [sym, price] of Object.entries(prices)) {
     if (!Number.isFinite(price) || price <= 0) continue;
-    const arr = h[sym] || [];
+    const arr = (h[sym] || []).slice();
     const last = arr[arr.length - 1];
     if (last && now - last.t < MIN_GAP_MS) continue; // chưa đủ 60s
     // KHÔNG skip khi giá đứng yên: 0.00% cũng là dữ liệu hợp lệ cho heatmap.
@@ -51,7 +46,7 @@ export function recordPrices(prices: Record<string, number>): void {
     h[sym] = arr;
     changed = true;
   }
-  if (changed) write(h);
+  return changed ? h : base;
 }
 
 /** Số điểm giá đã ghi cho từng mã — để kiểm chứng việc thu thập có chạy. */
@@ -64,33 +59,23 @@ export function pointCounts(): Record<string, number> {
 
 /** Dung lượng kho giá (byte, ước tính) */
 export function priceHistorySize(): number {
-  try { return (localStorage.getItem(KEY) || '').length * 2; } catch { return 0; }
+  return marketKv.prices.size;
 }
 
 /** Merge điểm giá có timestamp (từ nến TwelveData) vào kho — dedupe theo t. */
 export function recordPricePoints(symbol: string, points: { t: number; p: number }[]): void {
   if (!points || points.length === 0) return;
-  const h = read();
   const now = Date.now();
-  // Điểm Exchange cũ ở tương lai có thể chặn recordPrices nhiều giờ.
-  const arr = (h[symbol] || []).filter(x => x.t <= now);
-  const byTime = new Map(arr.map(x => [x.t, x]));
-  let changed = false;
-  for (const pt of points) {
-    if (!Number.isFinite(pt.p) || pt.p <= 0 || !Number.isFinite(pt.t) || pt.t <= 0) continue;
-    if (pt.t > now) continue;
-    const old = byTime.get(pt.t);
-    if (old) old.p = pt.p;
-    else { arr.push(pt); byTime.set(pt.t, pt); }
-    changed = true;
-  }
-  if (!changed) return;
-  arr.sort((a, b) => a.t - b.t);
-  const cutoff = now - KEEP_MS;
-  while (arr.length > 0 && arr[0].t < cutoff) arr.shift();
-  while (arr.length > MAX_POINTS) arr.shift();
-  h[symbol] = arr;
-  write(h);
+  const fresh = points.filter(pt => Number.isFinite(pt.p) && pt.p > 0 && Number.isFinite(pt.t) && pt.t > 0 && pt.t <= now);
+  if (!fresh.length) return;
+  marketKv.prices.change(h => {
+    // Điểm Exchange cũ ở tương lai có thể chặn recordPrices nhiều giờ.
+    const byTime = new Map((h[symbol] ?? []).filter(p => p.t <= now).map(p => [p.t, p]));
+    for (const pt of fresh) byTime.set(pt.t, pt);
+    const arr = [...byTime.values()].filter(p => p.t >= now - KEEP_MS)
+      .sort((a, b) => a.t - b.t).slice(-MAX_POINTS);
+    return { ...h, [symbol]: arr };
+  });
 }
 
 /** Lấy n giá đóng gần nhất của 1 mã (để seed engine warmup sau F5). */

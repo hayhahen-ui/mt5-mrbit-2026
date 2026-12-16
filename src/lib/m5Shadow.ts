@@ -2,6 +2,7 @@ import { item as syncItem, withQueue } from './sync/model';
 import { enqueue } from './sync/queue';
 import type { Quote, Signal, SignalVerdict } from '../types';
 import { feeRoundTripUsd, pipSizeOf, usdPerPipPerLot } from './account';
+import { marketKv } from './marketKv';
 import { HEATMAP_SYMBOLS } from './priceHistory';
 import { currentSession, ema, roc, rsi, sessionPoints, stdevPct } from './signalEngine';
 import { getVerdict } from './scoring';
@@ -13,7 +14,6 @@ export const M5 = 300_000;
 // Nến bạc mỏng có thể làm lệch giá đóng, atrAbs và R. H/L vẫn chỉ là xấp xỉ.
 export const MIN_TICKS = 4;
 const MIN_BARS = 60;
-const XAG_KEY = 'nexuspilot-xag-bars-v1';
 const DAY = 24 * 60 * 60_000;
 type Closes = Record<string, Map<number, number>>;
 type Bar = TdCandle & { n?: number };
@@ -106,11 +106,7 @@ export function deriveEURGBP(eur: TdCandle[], gbp: TdCandle[]): TdCandle[] {
 }
 
 function loadSilver(now: number): Bar[] {
-  try {
-    const data = JSON.parse(localStorage.getItem(XAG_KEY) ?? '[]');
-    return data.filter((b: Bar) => b && valid(b) && b.t + M5 <= now &&
-      Number.isInteger(b.n) && (b.n ?? 0) > 0).slice(-288);
-  } catch { return []; }
+  return marketKv.silver.get().filter(b => valid(b) && b.t + M5 <= now).slice(-288);
 }
 
 export function readSilverBars(now: number): readonly TdCandle[] {
@@ -119,24 +115,24 @@ export function readSilverBars(now: number): readonly TdCandle[] {
 
 // Nến đang chạy chỉ ở RAM. Chốt trước khi xét tick mới, kể cả khi poll trống.
 function silverTicks(now: number) {
-  let bars = loadSilver(now);
   let boundary = Math.floor(now / M5);
-  let current: Bar | undefined;
+  let current: (TdCandle & { n: number }) | undefined;
   let last = 0;
   return {
-    get bars() { return bars; },
+    get bars() { return loadSilver(boundary * M5); },
     accept(q: Quote | undefined, now: number) {
       if (Math.floor(now / M5) > boundary) {
         boundary = Math.floor(now / M5);
-        const merged = new Map<number, Bar>();
-        // Nhiều tab có thể quan sát cùng nến. Không cộng trùng mẫu.
-        for (const b of [...bars, ...loadSilver(now), ...(current ? [current] : [])]) {
-          if ((merged.get(b.t)?.n ?? 0) < (b.n ?? 0)) merged.set(b.t, b);
-        }
-        bars = [...merged.values()].sort((a, b) => a.t - b.t).slice(-288);
         if (current) {
+          const closed = current;
           current = undefined;
-          try { localStorage.setItem(XAG_KEY, JSON.stringify(bars)); } catch { /* giữ RAM */ }
+          marketKv.silver.change(bars => {
+            // Nhiều tab cùng quan sát một nến. Giữ bản nhiều mẫu nhất, không cộng trùng.
+            const merged = new Map(bars.map(b => [b.t, b]));
+            if ((merged.get(closed.t)?.n ?? 0) >= closed.n) return bars;
+            merged.set(closed.t, closed);
+            return [...merged.values()].sort((a, b) => a.t - b.t).slice(-288);
+          });
         }
       }
       if (!q || q.symbol !== 'XAGUSD' || q.source !== 'LIVE' || q.sourceName !== 'Gold-API' ||

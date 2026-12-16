@@ -71,7 +71,7 @@ const snap = (id: string, at: number) => ({ backupId: id, at, prices: {}, heat: 
 const get = (store: string, id: IDBValidKey) => transaction([store], 'readonly', tx => request(tx.objectStore(store).get(id)));
 const write = (row: any) => transaction(WRITES, 'readwrite', tx => enqueue(tx, row));
 
-test('upgrade v4 keeps old rows, creates v5 stores and disabled mode makes no requests', async () => {
+test('upgrade v4 keeps old rows, creates v6 stores and disabled mode makes no requests', async () => {
   const old = indexedDB.open('nexuspilot-v1', 4);
   old.onupgradeneeded = () => {
     old.result.createObjectStore('kaizen', { keyPath: 'id' }).put(kaizen('old'));
@@ -82,7 +82,7 @@ test('upgrade v4 keeps old rows, creates v5 stores and disabled mode makes no re
   };
   (await request(old)).close();
   const conn = await db();
-  assert.equal(conn.version, 5);
+  assert.equal(conn.version, 6);
   for (const name of [OUT,STATE,LEGACY,'syncMeta']) assert.ok(conn.objectStoreNames.contains(name));
   assert.equal(await idbCount(SHADOW_STORE), 105);
   saveStartBalance(1000);
@@ -112,6 +112,8 @@ test('initial pull populates native stores and hot readers before migration, exc
   assert.equal(await idbCount(SHADOW_STORE), 106);
   assert.equal(loadFeePreset(), 'raw');
   assert.deepEqual(getForexJournal().map(s => s.backupId), ['legacy','remote']);
+  assert.deepEqual(await get('kv', 'forex-journal'), getForexJournal());
+  assert.ok(!memory.has(keys.snapshot));
   assert.ok(loadKaizen().some(r => r.id === 'from-server'));
   assert.ok(loadNeuralRecords().some(r => r.snapshot.setupId === 'from-server'));
   assert.equal(posted.length, 0);
@@ -222,15 +224,23 @@ test('newer remote value wins and equal-time retries converge without echo', asy
   assert.equal(posted.length, count);
   assert.equal((await progress()).pending, 0);
 });
-test('failed hot projection rolls back cursor and IDB cache, replay then succeeds', async () => {
+test('failed hot projection rolls back cursor and IDB cache, replay then succeeds', async t => {
   const before = await meta('cursor');
   await server('snapshot', [item('snapshot', snap('replay', 99), 99)]);
-  quota = keys.snapshot;
+  quota = keys.snapshot; // D1 must not use the old localStorage key even during replay
+  const put = IDBObjectStore.prototype.put;
+  const fail = t.mock.method(IDBObjectStore.prototype, 'put', function(this: IDBObjectStore, ...args: any[]) {
+    if (this.name === 'kv') throw new DOMException('full', 'QuotaExceededError');
+    return put.apply(this, args);
+  });
   await assert.rejects(syncOnce());
   assert.equal(await meta('cursor'), before);
   assert.equal(await get(STATE, ['snapshot','replay']), undefined);
-  quota = '';
+  assert.ok(!getForexJournal().some(s => s.backupId === 'replay'));
+  fail.mock.restore();
   await syncOnce();
+  assert.ok(!memory.has(keys.snapshot));
+  quota = '';
   assert.ok(getForexJournal().find(s => s.backupId === 'replay'));
 });
 test('auth failure is visible, keeps the queue and never persists the shared key', async () => {

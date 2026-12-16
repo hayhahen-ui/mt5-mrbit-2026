@@ -12,6 +12,7 @@ import { clearJournal, getForexJournal, lastSnapAt } from '../lib/forexJournal';
 import { kaizenStoreStats } from '../lib/kaizen';
 import { neuralStoreStats, neuralCapacity, NEURAL_WARN_RECORDS, NEURAL_MAX_RECORDS } from '../lib/neural/repository';
 import { storageQuota } from '../lib/idb';
+import { marketKv } from '../lib/marketKv';
 
 /**
  * Đồng hồ bộ nhớ 3 tầng:
@@ -25,7 +26,8 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
   const [syncing, setSyncing] = useState(false);
   const [showKeys, setShowKeys] = useState(false);
   const [idb, setIdb] = useState<{ k: string; hot: number; cold: number; bytes: number }[]>([]);
-  const [quota, setQuota] = useState<{ quota: number; usage: number } | null>(null);
+  const [quota, setQuota] = useState<Awaited<ReturnType<typeof storageQuota>>>(null);
+  const [market, setMarket] = useState<Awaited<ReturnType<typeof marketKv.stats>> | null>(null);
   const [, force] = useState(0);
 
   const refresh = () => {
@@ -36,6 +38,7 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
         { k: 'Neural', hot: n.hot, cold: n.cold, bytes: n.coldBytes },
       ]))
       .catch(() => { /* IDB chưa sẵn sàng */ });
+    marketKv.stats().then(setMarket).catch(() => setMarket(null));
     storageQuota().then(setQuota).catch(() => { /* noop */ });
   };
 
@@ -76,6 +79,8 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
   const neuralColor = neural.full ? 'text-red-300'
     : warn && neural.count !== null && neural.count >= NEURAL_WARN_RECORDS ? 'text-amber-300' : 'text-slate-400';
   const fmtTime = (at: number | string) => at ? new Date(at).toLocaleString('vi-VN') : 'chưa có';
+  // navigator.storage.estimate() covers the origin. Never add localStorage to it.
+  const nearQuota = quota && quota.quota > 0 && quota.usage / quota.quota > 0.85;
   const pct = usage.pct;
   const color = pct > 85 ? 'bg-red-500' : pct > 60 ? 'bg-amber-400' : 'bg-emerald-500';
   const textColor = pct > 85 ? 'text-red-300' : pct > 60 ? 'text-amber-200' : 'text-slate-400';
@@ -115,7 +120,7 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
     <div className="space-y-2">
       <div className="flex items-center gap-2 text-[11px] flex-wrap">
         <HardDrive size={12} className={textColor} />
-        <span className={textColor}>Bộ nhớ trình duyệt</span>
+        <span className={textColor}>localStorage</span>
         <div className="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden min-w-[80px]">
           <div className={`h-full ${color} transition-all`} style={{ width: `${Math.max(2, pct)}%` }} />
         </div>
@@ -132,6 +137,14 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
       </div>
 
       <div className="space-y-1 text-[10px] font-mono text-slate-400">
+        <div>Toàn trang · {quota?.quota ? fmtB(quota.usage) + ' / ' + fmtB(quota.quota) : 'chưa rõ hạn mức'}
+          {' · '}IndexedDB {quota?.indexedDB != null ? fmtB(quota.indexedDB) : 'chưa rõ tổng dung lượng'}</div>
+        <div>IndexedDB · 4 kho thị trường (ước tính theo JSON)</div>
+        {market ? market.map(row => (
+          <div key={row.name} className="flex justify-between gap-2">
+            <span>{row.name} · {row.count} bản</span><span>{fmtB(row.bytes)}</span>
+          </div>
+        )) : <span>Chưa đọc được thống kê kho thị trường.</span>}
         <div>Snapshot cuối {fmtTime(lastSnapAt())} · Sync GitHub cuối {fmtTime(sync.lastOk)}
           {' · '}Đã sao lưu tới {fmtTime(sync.lastAt)}</div>
         {checkpointError && <div role="alert" className="text-red-300">{checkpointError}</div>}
@@ -161,12 +174,6 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
               <span className="shrink-0">{fmtB(r.bytes)} (ước tính)</span>
             </div>
           ))}
-          {quota && quota.quota > 0 && (
-            <div className="flex justify-between text-slate-500">
-              <span>Hạn mức trình duyệt cấp</span>
-              <span className="shrink-0">{fmtB(quota.usage)} / {fmtB(quota.quota)}</span>
-            </div>
-          )}
           {remote && (
             <div className="flex justify-between text-slate-500">
               <span>GitHub nhánh data</span>
@@ -183,10 +190,13 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
         </div>
       )}
 
-      {pct > 85 && (
+      {pct > 85 && <div role="alert" className="text-xs text-amber-300">
+        localStorage gần đầy. Kiểm tra chi tiết các khóa trước khi dọn.
+      </div>}
+      {nearQuota && (
         <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/50 text-[11px] text-red-200">
           <AlertTriangle size={13} className="shrink-0" />
-          <span><strong>BỘ NHỚ SẮP ĐẦY ({pct.toFixed(0)}%)</strong> — hãy đẩy lên GitHub rồi xóa local ngay.</span>
+          <span>Gần đầy hạn mức trang. Có thể sao lưu snapshot Forex trước khi dọn.</span>
           <button
             onClick={handleSyncThenClear}
             disabled={syncing}
@@ -196,7 +206,7 @@ export const StorageMeter: React.FC<{ onChanged?: () => void }> = ({ onChanged }
           </button>
         </div>
       )}
-      {pct > 85 && (
+      {nearQuota && (
         <button
           onClick={() => {
             if (confirm('XÓA TRỰC TIẾP kho snapshot local mà KHÔNG đẩy GitHub? Dữ liệu chưa đồng bộ sẽ MẤT.')) {

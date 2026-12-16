@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Quote } from '../src/types.ts';
 import type { TdCandle } from '../src/lib/twelvedata.ts';
+import 'fake-indexeddb/auto';
+import { marketKv } from '../src/lib/marketKv.ts';
 import { crossBars, pickEurgbpQuote, type TdCache } from '../src/lib/tdStore.ts';
 import { fetchForexQuotes } from '../src/lib/marketData.ts';
 import { createM5Shadow, deriveEURGBP, M5 } from '../src/lib/m5Shadow.ts';
@@ -68,6 +70,7 @@ test('LIVE nhận nến đang chạy, shadow chỉ thấy 60 nến đã đóng',
   const series = (c: number) => Array.from({ length: 60 }, (_, i) => bar(start - (60 - i) * M5, c));
   const data = cache([...series(1.1), bar(start, 1.11349)], [...series(1.25), bar(start, 1.2897)]);
   assert.equal(pickEurgbpQuote(er, data, now).price, 0.86337);
+  await marketKv.hydrate();
   const shadow = createM5Shadow(async rows => rows, () => now);
   const view = await shadow.observe({}, 1, () => data, () => ({
     dirLive: null, scoreLive: null, baseLive: null, histLenLive: 0, histSpanSecLive: null,
@@ -81,15 +84,7 @@ test('LIVE nhận nến đang chạy, shadow chỉ thấy 60 nến đã đóng',
 
 test('fetchForexQuotes chỉ thay EURGBP, giữ 9 mã khác và không gọi thêm TwelveData', async t => {
   t.mock.method(Date, 'now', () => now);
-  const old = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  t.after(() => {
-    if (old) Object.defineProperty(globalThis, 'localStorage', old);
-    else Reflect.deleteProperty(globalThis, 'localStorage');
-  });
-  let cached: string | null = null;
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
-    getItem: (key: string) => key === 'nexuspilot-td-candles-v1' ? cached : null,
-  } });
+  await marketKv.hydrate();
   const url = 'https://open.er-api.com/v6/latest/USD';
   const calls: string[] = [];
   t.mock.method(globalThis, 'fetch', async (input: string) => {
@@ -99,11 +94,11 @@ test('fetchForexQuotes chỉ thay EURGBP, giữ 9 mã khác và không gọi th�
   const daily = await fetchForexQuotes();
   assert.equal(daily.length, 10);
   assert.deepEqual(daily[9], { ...er, updatedAt: now });
-  cached = JSON.stringify(pair(start));
+  marketKv.td.change(() => pair(start));
   const live = await fetchForexQuotes();
   assert.deepEqual(live.slice(0, 9), daily.slice(0, 9));
   assert.deepEqual(live[9], pickEurgbpQuote(er, pair(start), now));
-  cached = JSON.stringify(pair(start - 8 * M5));
+  marketKv.td.change(() => pair(start - 8 * M5));
   assert.deepEqual(await fetchForexQuotes(), daily);
   assert.deepEqual(calls, [url, url, url]);
 });

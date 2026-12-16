@@ -6,6 +6,7 @@
  *   trên repo hayhahen-ui/mt5-mrbit-2026.
  * - Nhánh `data` tách khỏi `main` để không trigger Vercel rebuild.
  */
+import { marketKv } from './marketKv';
 import { getForexJournal, ForexSnap } from './forexJournal';
 
 const REPO = 'hayhahen-ui/mt5-mrbit-2026';
@@ -110,6 +111,7 @@ function dayPath(at: number): string {
 export async function ghSyncNow(): Promise<{ pushed: number; path: string }> {
   const pat = getGhPat();
   if (!pat) throw new Error('Chưa nhập GitHub PAT.');
+  await marketKv.hydrate();
   await ensureDataBranch(pat);
   const previous = getSyncState();
   const journal = getForexJournal();

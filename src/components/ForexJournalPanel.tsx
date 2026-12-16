@@ -1,9 +1,10 @@
 import { CHANGED } from '../lib/sync/model';
+import { MARKET_CHANGED } from '../lib/marketKv';
 import React, { useEffect, useState } from 'react';
 import { Database, Camera, ChevronDown } from 'lucide-react';
 import {
   heatmap, HEATMAP_SYMBOLS, HEATMAP_TFS, HEATMAP_TF_LABELS, latestPrices, pointCounts,
-  priceHistorySize,
+  priceHistorySize, priceHistoryForExport,
 } from '../lib/priceHistory';
 import { Download, Trash2, AlertTriangle } from 'lucide-react';
 import { ghSyncStatus } from '../lib/ghSync';
@@ -47,16 +48,22 @@ export const ForexJournalPanel: React.FC = () => {
   const sync = ghSyncStatus();
 
   useEffect(() => {
-    const id = setInterval(() => {
+    const refresh = () => {
       setHm(heatmap());
       setCounts(pointCounts());
       setJournal(getForexJournal());
-    }, 60000);
-    const refresh = (e: Event) => {
+    };
+    const id = setInterval(refresh, 60000);
+    const pulled = (e: Event) => {
       if ((e as CustomEvent).detail.kinds.includes('snapshot')) setJournal(getForexJournal());
     };
-    window.addEventListener(CHANGED, refresh);
-    return () => { clearInterval(id); window.removeEventListener(CHANGED, refresh); };
+    window.addEventListener(CHANGED, pulled);
+    window.addEventListener(MARKET_CHANGED, refresh);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener(CHANGED, pulled);
+      window.removeEventListener(MARKET_CHANGED, refresh);
+    };
   }, []);
 
   const handleSnap = () => {
@@ -79,11 +86,10 @@ export const ForexJournalPanel: React.FC = () => {
   const stamp = () => new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
 
   const exportJSON = () => {
-    const rawHist = (() => { try { return localStorage.getItem('nexuspilot-pricehist-v1'); } catch { return null; } })();
     dl(`forex-masterdata-${stamp()}.json`, JSON.stringify({
       exportedAt: new Date().toISOString(),
       journal: journalForExport(),
-      priceHistory: rawHist ? JSON.parse(rawHist) : {},
+      priceHistory: priceHistoryForExport(),
     }, null, 1), 'application/json');
   };
   const exportCSV = () => {

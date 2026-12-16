@@ -45,7 +45,7 @@ const md5 = async (blob: Blob) => createHash('md5').update(new Uint8Array(await 
 const write = (rows: object[]) => transaction(['kaizen'], 'readwrite', tx =>
   Promise.all(rows.map(r => request(tx.objectStore('kaizen').put(r)))));
 
-test('IDB v3 → v5 giữ dữ liệu 4 store cũ, thêm kaizenArchive, không index ts', async () => {
+test('IDB v3 → v6 giữ dữ liệu 4 store cũ, thêm kaizenArchive, không index ts', async () => {
   const old = indexedDB.open('nexuspilot-v1', 3);
   old.onupgradeneeded = () => {
     for (const name of ['kaizen', 'neural', 'neuralArchive']) {
@@ -59,7 +59,7 @@ test('IDB v3 → v5 giữ dữ liệu 4 store cũ, thêm kaizenArchive, không i
   };
   (await request(old)).close();
   const upgraded = await db();
-  assert.equal(upgraded.version, 5);
+  assert.equal(upgraded.version, 6);
   assert.equal(upgraded.transaction('kaizenArchive').objectStore('kaizenArchive').keyPath, 'id');
   assert.equal(upgraded.transaction('kaizen').objectStore('kaizen').indexNames.length, 0);
   for (const name of ['kaizen','neural','neuralArchive'])
