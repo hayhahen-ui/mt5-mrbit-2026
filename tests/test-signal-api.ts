@@ -109,12 +109,13 @@ test('Viewer format is bounded, fixed and unambiguous even without measured fees
   const result = await get(row);
   assert.equal(result.mime,'text/plain');
   assert.deepEqual(result.text.split('|'), [
-    'MR1','XAUUSD',String(now),String(now),String(now+60000),'ACTIVE','BUY','68',
+    'MR2','XAUUSD',String(now),String(now),String(now+60000),'ACTIVE','BUY','68',
     '4000.00000000','3997.00000000','4005.00000000','4006.00000000','4009.00000000',
-    '1.66666667','1.66666667','-','0','-','END',
+    '1.66666667','1.66666667','-','0','-',String(now),'sig-XAUUSD-'+now,
+    '4000.00000000','2.00000000','0','END',
   ]);
   const empty = { ...buildObservation('XAUUSD', undefined, null, now), revision:now };
-  assert.equal((await get(empty)).text.split('|').length,19);
+  assert.equal((await get(empty)).text.split('|').length,24);
   assert.equal((await get({...row,symbol:'XAGUSD'})).code,502);
   assert.ok(!validSignal({ ...row, signalId: 'sig-XAUUSD-77\n' }));
 });
@@ -151,4 +152,66 @@ test('EA contains only the read endpoint, no order library, DLL or execution cal
   assert.match(ea,/PERIOD_M15/);
   assert.match(ea,/POLL_SEC=5;/);
   assert.match(ea,/TIMEOUT_MS=3000;/);
+});
+
+test('Reject unaligned, cross-bar, stale, spoofed identifiers and cross-metal prices before writing', async () => {
+  const h=fixture();
+  for (const bad of [
+    {barTime:now+1}, {barTime:now-900000,signalId:'sig-XAUUSD-'+(now-900000)},
+    {signalId:'sig-XAGUSD-'+now}, {schemaVersion:1}, {price:40}, {ema20:40},
+    {symbol:'XAGUSD',signalId:'sig-XAGUSD-'+now}, {quoteAt:now-1,expiresAt:now+59999},
+    {newsHigh:true},{rrLive:1.599},{sl:40,rrPlanned:5/3960,rrLive:5/3960},
+  ]) assert.equal((await h.request('',writer,{body:{...row,...bad}})).code,400);
+  h.advance(900000);
+  assert.equal((await h.request('',writer)).code,409);
+  assert.equal(h.calls.length,0);
+});
+
+test('Boundary 1.60, LOW RR, news and FOMO cannot be mislabeled ACTIVE', () => {
+  const p = {...row,sl:3995,tp1:4008,tp2:4010,tp3:4015,rrPlanned:1.6,rrLive:1.6};
+  assert.ok(validSignal(p));
+  assert.ok(!validSignal({...p,rrLive:1.599999999}));
+  assert.ok(!validSignal({...p,price:4001,rrLive:7/6}));
+  assert.ok(!validSignal({...p,newsHigh:true}));
+  assert.ok(!validSignal({...p,blockedReasons:['NEWS_HIGH'],status:'BLOCKED'}));
+  const blocked={...p,newsHigh:true,blockedReasons:['NEWS_HIGH'],status:'BLOCKED'};
+  assert.ok(validSignal(blocked));
+  assert.ok(!validSignal({...p,fomo:true}));
+});
+
+test('MR2 response and stale JSON do not expose an ACTIVE plan across a bar boundary', async () => {
+  const t=now+899999;
+  const payload={...row,revision:t,generatedAt:t,quoteAt:t,expiresAt:t+60000};
+  const h=fixture({read:()=>[{payload}]});
+  h.advance(899999);
+  const get=()=>h.request('/latest',reader,{query:{format:'viewer',symbol:'XAUUSD'}});
+  assert.equal((await get()).code,200);
+  h.advance(1);
+  assert.equal((await get()).code,410);
+  const [result]=(await h.request('/latest')).data.signals;
+  assert.equal(result.stale,true);
+  assert.equal(result.status,'STALE');
+});
+
+test('Server keeps BLOCKED reasons in MR2 and rejects a different plan with 409', async () => {
+  const payload={...row,newsHigh:true,status:'BLOCKED',blockedReasons:['NEWS_HIGH']};
+  const h=fixture({read:()=>[{payload}],publish:()=> 'conflict'});
+  const {text}=await h.request('/latest',reader,{query:{format:'viewer',symbol:'XAUUSD'}});
+  const fields=text.split('|');
+  assert.deepEqual([fields[0],fields[5],fields[17],fields[19],fields[22]],
+    ['MR2','BLOCKED','NEWS_HIGH',row.signalId,'1']);
+  assert.equal((await h.request('',writer,{body:{...row,revision:now+1,baseScore:69,finalScore:69}})).code,409);
+});
+
+test('Viewer resources use ChartID for creation and release, WAIT clears levels before painting', () => {
+  const ea=readFileSync(new URL('../NexusPilot/MRBIT_SignalViewer.mq5',import.meta.url),'utf8');
+  assert.match(ea,/prefix="MRBIT_VIEW_"\+IntegerToString\(ChartID\(\)\)/);
+  assert.match(ea,/name=prefix\+id;\s*string image="::"\+name/);
+  assert.equal(ea.match(/ResourceFree\("::"\+prefix/g)?.length,2);
+  assert.match(ea,/f\[0\]!="MR2"/);
+  assert.match(ea,/f\[1\]!=metal/);
+  assert.match(ea,/bar==locked_bar && fingerprint!=locked_plan/);
+  const wait=ea.slice(ea.indexOf('if(f[5]=="BLOCKED")'),ea.indexOf('string signature='));
+  assert.match(wait,/ClearPlan\(\)[\s\S]*last_line="WAIT"[\s\S]*return;/);
+  assert.doesNotMatch(wait,/Level\(/);
 });

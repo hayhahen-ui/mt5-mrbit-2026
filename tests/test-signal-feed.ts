@@ -42,6 +42,7 @@ test('SELL silver uses its own levels, unknown fee is null, explicit zero is val
   const a = sample(start, { id: 'sig-XAGUSD-90', symbol: 'XAGUSD', direction: 'SELL',
     entryPrice: 40, stopLoss: 43, tp1: 35, tp2: 34, tp3: 31 });
   Object.assign(a.quote, { price: 40, symbol: 'XAGUSD' });
+  a.raw.ema20 = 41;
   const p = buildObservation('XAGUSD', a, null, start);
   assert.equal(p.rrNet, null);
   assert.equal(p.status, 'ACTIVE');
@@ -99,6 +100,11 @@ test('Material immediately, price-only via 20s heartbeat, two metals only, indep
   assert.equal(h.rows[2].expiresAt, start + 60000);
   a.signal.macroAdj++;
   await h.pump();
+  assert.equal(h.rows.length, 4, 'score changes cannot amend the frozen plan');
+  a.signal.isHeadsUp = true;
+  await h.pump();
+  assert.equal(h.rows[4].finalScore, 65);
+  assert.deepEqual(h.rows[4].blockedReasons, ['NEWS_HIGH']);
   assert.equal(h.rows.length, 5);
   assert.ok(h.rows[4].revision > h.rows[2].revision);
   h.advance(40000);
@@ -106,7 +112,7 @@ test('Material immediately, price-only via 20s heartbeat, two metals only, indep
   assert.equal(h.rows[5].status, 'NO_DATA');
 });
 
-test('Lost ACK retries same body, newer FLAT supersedes it, repeated FLAT IDs collapse', async () => {
+test('Lost ACK retries same body, same-bar FLAT cannot replace the frozen direction', async () => {
   const sent = [];
   let now = start;
   const pump = createPublisher(async row => {
@@ -122,7 +128,9 @@ test('Lost ACK retries same body, newer FLAT supersedes it, repeated FLAT IDs co
   await pump({ XAUUSD: sample(start, { direction: 'FLAT' }) });
   await pump({ XAUUSD: sample(start, { direction: 'FLAT', id: 'sig-XAUUSD-321' }) });
   assert.equal(sent.length, 3);
-  assert.equal(sent[2].status, 'FLAT');
+  assert.equal(sent[2].status, 'ACTIVE');
+  assert.equal(sent[2].direction, 'BUY');
+  assert.deepEqual(sent[2], sent[0]);
 });
 
 test('Serialize in-flight writes per symbol, never lose a clear during a delayed ACK', async () => {
@@ -170,4 +178,115 @@ test('Only manual local configuration enables publishing and can be cleared', t 
   assert.deepEqual(feedConfig(), config);
   setFeedConfig(null);
   assert.equal(values.size, 0);
+});
+
+const silver = (at = start) => {
+  const a = sample(at, { symbol: 'XAGUSD', direction: 'SELL', baseScore: 80,
+    entryPrice: 40, stopLoss: 43, tp1: 35, tp2: 34, tp3: 31 });
+  Object.assign(a.quote, { symbol: 'XAGUSD', price: 40 });
+  a.raw.ema20 = 41;
+  return a;
+};
+
+test('Two instruments share UTC boundaries but never a plan, including after mutation', async () => {
+  const h = harness();
+  const a = sample(), b = silver();
+  await h.pump({ XAUUSD: a, XAGUSD: b });
+  Object.assign(a.signal, { direction:'SELL', baseScore:90, engine:'SMC', entryPrice:3000,
+    stopLoss:3003, tp1:2995, tp2:2994, tp3:2991, atrAtEntry:9 });
+  a.raw.ema20++;
+  a.quote.price = 2001.25;
+  b.signal.direction = 'BUY';
+  b.quote.price = 40.5;
+  h.advance(20000);
+  await h.pump();
+  for (const [i, symbol] of ['XAUUSD','XAGUSD'].entries()) {
+    const old = h.rows[i], p = h.rows[i+2];
+    assert.equal(p.barTime, start);
+    assert.equal(p.signalId, 'sig-'+symbol+'-'+start);
+    for (const k of ['engine','baseScore','macroAdj','finalScore','ema20','atrProxy',
+      'entry','sl','tp1','tp2','tp3','direction','rrPlanned']) assert.equal(p[k], old[k], k);
+    assert.notEqual(p.rrLive, old.rrLive);
+    assert.ok(validSignal(p));
+  }
+  assert.deepEqual(h.rows[2].blockedReasons, ['FOMO','RR_LOW']);
+  assert.equal(h.rows[3].status, 'ACTIVE');
+  assert.equal(h.rows[3].rrLive, 5.5/2.5);
+});
+
+test('First directional plan may be BLOCKED, later score cannot promote it', async () => {
+  const h = harness();
+  await h.pump({});
+  await h.pump({XAUUSD:sample(start,{direction:'FLAT'})});
+  await h.pump({XAUUSD:sample(start,{baseScore:59})});
+  h.advance(20000);
+  await h.pump({XAUUSD:sample(start+20000,{baseScore:90})});
+  const rows = h.rows.filter(r=>r.symbol==='XAUUSD');
+  assert.deepEqual(rows.map(r=>r.status), ['NO_DATA','FLAT','BLOCKED','BLOCKED']);
+  assert.equal(rows.at(-1).finalScore, 64);
+  assert.deepEqual(rows.at(-1).blockedReasons, ['SCORE_LOW']);
+});
+
+test('A new bar rejects the last tick from the old bar, then admits a new plan', async () => {
+  const h = harness();
+  h.advance(899999);
+  await h.pump({XAUUSD:sample(start+899999)});
+  h.advance(1);
+  await h.pump();
+  await h.pump({XAUUSD:sample(start+900000,{baseScore:80, entryPrice:2000.1})});
+  const [a,b,c] = h.rows.filter(p=>p.symbol==='XAUUSD');
+  assert.equal(a.barTime,start);
+  assert.equal(b.status,'NO_DATA');
+  assert.equal(c.signalId, 'sig-XAUUSD-'+(start+900000));
+  assert.equal(c.finalScore,85);
+  assert.equal(c.entry,2000.1);
+  assert.ok(validSignal(c));
+});
+
+test('Reload and a missing quote do not reset frozen levels, score or original cost', async () => {
+  const map = new Map(), rows = [];
+  const storage = {getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v)};
+  let at = start;
+  const publisher = fee => createPublisher(async p=>rows.push(p),()=>at,
+    ()=>({...config,costs:{...config.costs,XAUUSD:fee}}),undefined,storage);
+  const one = publisher(0.2);
+  await one({XAUUSD:sample(), XAGUSD:silver()});
+  at += 1000;
+  await one({});
+  at += 1000;
+  await publisher(9)({XAUUSD:sample(at,{baseScore:88,entryPrice:2000.5}), XAGUSD:silver(at)});
+  assert.equal(rows[2].status,'NO_DATA');
+  assert.equal(rows[4].entry,2000);
+  assert.equal(rows[4].finalScore,65);
+  assert.equal(rows[4].feeUsdPerOz,0.2);
+  assert.equal(rows[5].entry,40);
+  assert.ok(!JSON.stringify([...map]).includes(config.writeKey));
+});
+
+test('News and RR can block and release a frozen plan immediately', async () => {
+  const h=harness();
+  const a=sample();
+  await h.pump({XAUUSD:a});
+  for (const [price, news] of [[2000,true],[2000.6,false],[2000,false]]) {
+    a.signal.isHeadsUp=news;
+    a.quote.price=price;
+    h.advance(1000);
+    await h.pump();
+  }
+  const rows=h.rows.filter(r=>r.symbol==='XAUUSD');
+  assert.deepEqual(rows.map(r=>r.status),['ACTIVE','BLOCKED','BLOCKED','ACTIVE']);
+  assert.equal(rows[1].newsHigh,true);
+  assert.deepEqual(rows[2].blockedReasons,['RR_LOW']);
+  assert.ok(rows.every(validSignal));
+});
+
+test('Bad metal scale never locks the bar', async () => {
+  const h=harness();
+  const a=sample(), b=silver();
+  a.quote.price=40;
+  b.signal.tp3=4000;
+  await h.pump({XAUUSD:a,XAGUSD:b});
+  assert.ok(h.rows.every(r=>r.status==='NO_DATA'));
+  await h.pump({XAUUSD:sample(),XAGUSD:silver()});
+  assert.ok(h.rows.slice(2).every(r=>r.status==='ACTIVE'));
 });
