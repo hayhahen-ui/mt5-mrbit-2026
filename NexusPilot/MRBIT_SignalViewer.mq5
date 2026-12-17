@@ -55,35 +55,72 @@ bool DecimalText(const string value)
           DigitsOnly(StringSubstr(value,dot+1)) && MathIsValidNumber(StringToDouble(value));
 }
 
-void ClearPlan()
+// One ARGB bitmap per panel/tag. Text stays opaque over candles and lines.
+const int PANEL_X=10, PANEL_Y=26, TAG_W=100, TAG_H=19;
+const long FEED_TTL_MS=60000;  // MR1 expiry = quote time + TTL for a plan
+const string tags[5]={"SL","ENTRY","TP1","TP2","TP3"};
+int plan_side=0, panel_width=0, panel_height=0;
+
+bool Paint(const string id,uint &pixels[],const int w,const int h,const bool right)
 {
-   ObjectsDeleteAll(0,PREFIX+"LEVEL_",0,OBJ_HLINE);
+   string name=PREFIX+id;
+   string image="::"+name;
+   if(!ResourceCreate(image,pixels,w,h,0,0,w,COLOR_FORMAT_ARGB_NORMALIZE)) return false;
+   if(ObjectFind(0,name)<0)
+   {
+      if(!ObjectCreate(0,name,OBJ_BITMAP_LABEL,0,0,0)) return false;
+      ObjectSetInteger(0,name,OBJPROP_CORNER,right ? CORNER_RIGHT_UPPER : CORNER_LEFT_UPPER);
+      ObjectSetInteger(0,name,OBJPROP_ANCHOR,right ? ANCHOR_RIGHT_UPPER : ANCHOR_LEFT_UPPER);
+      ObjectSetInteger(0,name,OBJPROP_XDISTANCE,right ? 4 : PANEL_X);
+      ObjectSetInteger(0,name,OBJPROP_YDISTANCE,right ? 0 : PANEL_Y);
+      ObjectSetInteger(0,name,OBJPROP_SELECTABLE,false);
+      ObjectSetString(0,name,OBJPROP_TOOLTIP,"\n");
+   }
+   if(!ObjectSetString(0,name,OBJPROP_BMPFILE,0,image) ||
+      !ObjectSetString(0,name,OBJPROP_BMPFILE,1,image)) return false;
+   ObjectSetInteger(0,name,OBJPROP_XSIZE,w);
+   ObjectSetInteger(0,name,OBJPROP_YSIZE,h);
+   return true;
 }
 
-void Label(const int row,const string text,const color ink)
+bool Caption(uint &pixels[],const int w,const string text,const int x,const int y,
+             const int space,int size,const color ink,const bool bold=false)
 {
-   string name=PREFIX+"INFO_"+IntegerToString(row);
-   if(ObjectFind(0,name)<0 && !ObjectCreate(0,name,OBJ_LABEL,0,0,0)) return;
-   ObjectSetInteger(0,name,OBJPROP_CORNER,CORNER_RIGHT_UPPER);
-   ObjectSetInteger(0,name,OBJPROP_ANCHOR,ANCHOR_RIGHT_UPPER);
-   ObjectSetInteger(0,name,OBJPROP_XDISTANCE,12);
-   ObjectSetInteger(0,name,OBJPROP_YDISTANCE,22+row*19);
-   ObjectSetInteger(0,name,OBJPROP_FONTSIZE,9);
-   ObjectSetInteger(0,name,OBJPROP_COLOR,ink);
-   ObjectSetInteger(0,name,OBJPROP_SELECTABLE,false);
-   ObjectSetString(0,name,OBJPROP_FONT,"Consolas");
-   ObjectSetString(0,name,OBJPROP_TEXT,text);
+   uint tw=0,th=0;
+   do
+   {
+      if(!TextSetFont("Segoe UI",size,bold ? FW_BOLD : FW_NORMAL) ||
+         !TextGetSize(text,tw,th)) return false;
+      size--;
+   } while((int)tw>space && size>=11);
+   return TextOut(text,x,y,TA_LEFT|TA_TOP,pixels,w,ArraySize(pixels)/w,
+                  ColorToARGB(ink),COLOR_FORMAT_ARGB_NORMALIZE);
+}
+
+int PanelWidth()
+{
+   return (int)MathMin(318,MathMax(220,ChartGetInteger(0,CHART_WIDTH_IN_PIXELS)-2*PANEL_X));
+}
+
+void ClearPlan()
+{
+   plan_side=0;
+   ObjectsDeleteAll(0,PREFIX+"LEVEL_",0,OBJ_HLINE);
+   ObjectsDeleteAll(0,PREFIX+"TAG_",0,OBJ_BITMAP_LABEL);
 }
 
 void Inactive(const string reason)
 {
-   if(last_line==reason && reason!="STALE | drawing error") return;
+   if(plan_side!=0 || last_line=="" || reason=="STALE | drawing error") ClearPlan();
    last_line=reason;
-   ClearPlan();
-   Label(0,"MRBIT | "+_Symbol+" M15 | VIEW ONLY",clrSilver);
-   Label(1,reason,clrOrange);
-   Label(2," ",clrSilver);
-   Label(3," ",clrSilver);
+   int w=PanelWidth();
+   uint pixels[];
+   ArrayResize(pixels,w*38);
+   ArrayInitialize(pixels,ColorToARGB(clrBlack,216));
+   string message=reason;
+   if(w<280) StringReplace(message," | check allowlist","");
+   if(!Caption(pixels,w,message,12,8,w-24,17,clrOrange,true) ||
+      !Paint("PANEL",pixels,w,38,false)) ObjectDelete(0,PREFIX+"PANEL");
    ChartRedraw(0);
 }
 
@@ -94,16 +131,110 @@ bool Level(const string tag,const double price,const color ink,const ENUM_LINE_S
    if(!ObjectSetDouble(0,name,OBJPROP_PRICE,price)) return false;
    ObjectSetInteger(0,name,OBJPROP_COLOR,ink);
    ObjectSetInteger(0,name,OBJPROP_STYLE,style);
+   ObjectSetInteger(0,name,OBJPROP_BACK,true);
    ObjectSetInteger(0,name,OBJPROP_SELECTABLE,false);
-   ObjectSetString(0,name,OBJPROP_TEXT,"MRBIT "+tag);
-   ObjectSetString(0,name,OBJPROP_TOOLTIP,tag+" "+DoubleToString(price,_Digits));
-   return true;
+   ObjectSetString(0,name,OBJPROP_TEXT,"");
+   string value=DoubleToString(price,_Digits);
+   ObjectSetString(0,name,OBJPROP_TOOLTIP,tag+" "+value);
+
+   uint pixels[];
+   ArrayResize(pixels,TAG_W*TAG_H);
+   ArrayInitialize(pixels,ColorToARGB(clrBlack,226));
+   string label=(tag=="ENTRY" ? "E" : tag)+"  "+value;
+   return Caption(pixels,TAG_W,label,5,1,TAG_W-10,14,ink,true) &&
+          Paint("TAG_"+tag,pixels,TAG_W,TAG_H,true);
+}
+
+// Only move the tags, never the price lines. Stack in price order, then
+// push back from the bottom edge if several levels share the same pixels.
+void ArrangeTags()
+{
+   if(plan_side==0) return;
+   int h=(int)ChartGetInteger(0,CHART_HEIGHT_IN_PIXELS,0);
+   int w=(int)ChartGetInteger(0,CHART_WIDTH_IN_PIXELS);
+   double hi=ChartGetDouble(0,CHART_PRICE_MAX,0),lo=ChartGetDouble(0,CHART_PRICE_MIN,0);
+   int top[5],count=0;
+   string names[5];
+   for(int j=0;j<5;j++)
+   {
+      string tag=tags[plan_side>0 ? 4-j : j];
+      string name=PREFIX+"TAG_"+tag;
+      double price=ObjectGetDouble(0,PREFIX+"LEVEL_"+tag,OBJPROP_PRICE);
+      if(hi<=lo || price<lo || price>hi)
+      {
+         ObjectSetInteger(0,name,OBJPROP_TIMEFRAMES,OBJ_NO_PERIODS);
+         continue;
+      }
+      int y=(int)MathRound((hi-price)*(h-1)/(hi-lo))-TAG_H/2;
+      int lower=(count==0 ? 0 : top[count-1]+TAG_H+1);
+      top[count]=(int)MathMax(lower,y);
+      names[count++]=name;
+   }
+   int bottom=h;
+   for(int i=count-1;i>=0;i--)
+   {
+      int y=(int)MathMin(top[i],bottom-TAG_H);
+      bool covered=w-TAG_W-4<PANEL_X+panel_width && y<PANEL_Y+panel_height && y+TAG_H>PANEL_Y;
+      bool visible=y>=0 && !covered;
+      if(visible) ObjectSetInteger(0,names[i],OBJPROP_YDISTANCE,y);
+      ObjectSetInteger(0,names[i],OBJPROP_TIMEFRAMES,visible ? OBJ_ALL_PERIODS : OBJ_NO_PERIODS);
+      bottom=y-1;
+   }
+}
+
+void OnChartEvent(const int id,const long &lparam,const double &dparam,const string &sparam)
+{
+   if(id==CHARTEVENT_CHART_CHANGE) ArrangeTags();
 }
 
 string Ratio(const string field)
 {
    if(field=="-") return "N/A";
    return DoubleToString(StringToDouble(field),2);
+}
+
+bool Panel(const string &f[],const double entry,const double sl,const double tp1,const string age)
+{
+   bool blocked=f[5]=="BLOCKED";
+   int w=PanelWidth();
+   bool narrow=w<280;
+   int extra=narrow ? 22 : 0;
+   int h=(blocked ? 143 : 119)+extra;
+   int col=(w-24)/3;
+   uint pixels[];
+   ArrayResize(pixels,w*h);
+   ArrayInitialize(pixels,ColorToARGB(clrBlack,216));
+   color side=(f[6]=="BUY" ? clrSpringGreen : clrSalmon);
+   int status_x=w-106;
+   if(!Caption(pixels,w,f[6]+"  "+f[7]+"/100",12,6,status_x-16,21,side,true) ||
+      !Caption(pixels,w,f[5],status_x,9,96,17,blocked ? clrOrange : clrSpringGreen,true))
+      return false;
+   string titles[3]={"ENTRY","SL","TP1"};
+   double prices[3];
+   prices[0]=entry; prices[1]=sl; prices[2]=tp1;
+   for(int i=0;i<3;i++)
+   {
+      int x=12+i*col;
+      if(!Caption(pixels,w,titles[i],x,39,col-4,14,clrSilver,true) ||
+         !Caption(pixels,w,DoubleToString(prices[i],_Digits),x,56,col-4,18,clrWhite,true))
+         return false;
+   }
+   string rr="RR plan "+Ratio(f[13])+(narrow ? "  live " : "    live ")+Ratio(f[14]);
+   if(!Caption(pixels,w,rr,12,88,narrow ? w-24 : w-99,16,clrLightSkyBlue,true) ||
+      !Caption(pixels,w,age,narrow ? 12 : w-78,88+extra,70,16,clrWhite)) return false;
+   if(blocked)
+   {
+      string why=f[17];
+      StringReplace(why,"SCORE_LOW",narrow ? "Score" : "Low score");
+      StringReplace(why,"NEWS_HIGH",narrow ? "News" : "News HIGH");
+      StringReplace(why,"RR_LOW","Low RR");
+      StringReplace(why,"INVALID_PLAN",narrow ? "Plan" : "Invalid plan");
+      StringReplace(why,","," / ");
+      if(!Caption(pixels,w,why,12,114+extra,w-24,15,clrOrange,true)) return false;
+   }
+   panel_width=w;
+   panel_height=h;
+   return Paint("PANEL",pixels,w,h,false);
 }
 
 // MR1 | metal | server UTC ms | revision | expiry UTC ms | state | side | score
@@ -121,10 +252,13 @@ void Display(const string body)
    if(rev<last_revision || rev<=0 || MathAbs((double)(server_ms-local_ms))>30000 ||
       expiry<=server_ms || expiry<=local_ms || expiry>server_ms+65000)
    { Inactive("STALE | clock / expired"); return; }
+   // Age of the source snapshot, even when the same revision is polled again.
+   long age_sec=(server_ms-(expiry-FEED_TTL_MS))/1000;
+   string age="Age "+IntegerToString(age_sec>0 ? age_sec : 0)+"s";
    if(f[5]=="NO_DATA" || f[5]=="FLAT" || f[5]=="CLOSED")
    {
       last_revision=rev;
-      Inactive(f[5]+" | "+metal);
+      Inactive(f[5]+"    "+age);
       return;
    }
    if((f[5]!="ACTIVE" && f[5]!="BLOCKED") || (f[6]!="BUY" && f[6]!="SELL") ||
@@ -145,17 +279,17 @@ void Display(const string body)
    { Inactive("STALE | bad levels"); return; }
    last_revision=rev;
    string signature="rev-"+f[3];
-   if(last_line==signature) return;
-   if(!Level("ENTRY",entry,clrDodgerBlue,STYLE_SOLID) || !Level("SL",sl,clrTomato,STYLE_SOLID) ||
-      !Level("TP1",tp1,clrLimeGreen,STYLE_SOLID) || !Level("TP2",tp2,clrLimeGreen,STYLE_DASH) ||
-      !Level("TP3",tp3,clrLimeGreen,STYLE_DOT))
-   { Inactive("STALE | drawing error"); return; }
+   if(last_line!=signature)
+   {
+      if(!Level("ENTRY",entry,clrDodgerBlue,STYLE_SOLID) || !Level("SL",sl,clrTomato,STYLE_SOLID) ||
+         !Level("TP1",tp1,clrLimeGreen,STYLE_SOLID) || !Level("TP2",tp2,clrLimeGreen,STYLE_DASH) ||
+         !Level("TP3",tp3,clrLimeGreen,STYLE_DOT))
+      { Inactive("STALE | drawing error"); return; }
+   }
+   if(!Panel(f,entry,sl,tp1,age)) { Inactive("STALE | drawing error"); return; }
    last_line=signature;
-   color ink=(f[5]=="BLOCKED" ? clrOrange : (side>0 ? clrLimeGreen : clrTomato));
-   Label(0,"MRBIT | "+_Symbol+" M15 | tick-poll | VIEW ONLY",clrSilver);
-   Label(1,f[6]+" "+f[7]+" | "+f[5]+" | FOMO "+(f[16]=="1" ? "YES" : "NO"),ink);
-   Label(2,"RR plan "+Ratio(f[13])+" | live "+Ratio(f[14])+" | net est "+Ratio(f[15]),clrDodgerBlue);
-   Label(3,f[17],ink);
+   plan_side=side;
+   ArrangeTags();
    ChartRedraw(0);
 }
 
@@ -198,5 +332,7 @@ void OnDeinit(const int reason)
 {
    EventKillTimer();
    ObjectsDeleteAll(0,PREFIX,0);
+   ResourceFree("::"+PREFIX+"PANEL");
+   for(int i=0;i<5;i++) ResourceFree("::"+PREFIX+"TAG_"+tags[i]);
    ChartRedraw(0);
 }
