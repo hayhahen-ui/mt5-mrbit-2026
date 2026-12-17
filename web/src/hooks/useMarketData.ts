@@ -19,6 +19,7 @@ import { recordPrices, seedPoints, HEATMAP_SYMBOLS } from '../lib/priceHistory';
 import { maybeForexSnapshot } from '../lib/forexJournal';
 import { totalScore } from '../lib/scoring';
 import { freshVerifyQuote, noteVerifyVisibility, recordVerify, verifyOnQuote } from '../lib/verifyStore';
+import { startFeed, type Samples, type FeedStatus } from '../lib/signalFeed';
 import { maybeRelaySignal } from '../lib/signalRelay';
 import { fetchFredSnapshotOnline, snapshotToSeries } from '../lib/research/fredStore';
 import { fetchAllFred } from '../lib/research/fred';
@@ -37,6 +38,8 @@ export interface MarketDataState {
   newsSource: string;
   lastUpdated: number;
   loading: boolean;
+  feedSamples?: Samples;
+  feedStatus: FeedStatus;
   shadow?: { rows: ShadowStatus[]; error: boolean };
 }
 
@@ -96,7 +99,22 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
     newsSource: '…',
     lastUpdated: 0,
     loading: true,
+    feedStatus: {},
   });
+
+  const [feedStatus, setFeedStatus] = useState<FeedStatus>({});
+  const samples = useRef<Samples>({});
+  const publisher = useRef<ReturnType<typeof startFeed> | null>(null);
+  useEffect(() => {
+    const feed = startFeed(() => samples.current, setFeedStatus);
+    publisher.current = feed;
+    return () => { publisher.current = null; feed.stop(); };
+  }, []);
+  // Observe the committed engine result. Never POST from inside a React state updater.
+  useEffect(() => {
+    samples.current = state.feedSamples ?? {};
+    publisher.current?.update();
+  }, [state.feedSamples]);
 
   const newsRef = useRef<NewsEvent[]>([]);
   const historyRef = useRef(new PriceHistory());
@@ -193,7 +211,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
   riskRef.current = riskPct;
 
   const applyQuotes = useCallback(
-    (quotes: Record<string, Quote>, news: NewsEvent[]) => {
+    (quotes: Record<string, Quote>, news: NewsEvent[], metalsPoll = false) => {
       const history = historyRef.current;
       const today = new Date().toISOString().slice(0, 10);
 
@@ -209,7 +227,10 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
       // Also close expired windows when the poll failed or every tick was rejected.
       verifyOnQuote(clean);
       setShadowBatch(clean);
-      if (Object.keys(clean).length === 0) return;
+      if (Object.keys(clean).length === 0) {
+        if (metalsPoll) setState(prev => ({ ...prev, feedSamples: {} }));
+        return;
+      }
 
       // Nhật ký dữ liệu forex: ghi lịch sử giá (heatmap) + snapshot 15 phút
       try {
@@ -261,6 +282,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
         });
 
         // Engine đánh giá lại toàn bộ (lấy điểm vĩ mô 1 lần cho tất cả mã)
+        const feedSamples: Samples = metalsPoll ? {} : { ...prev.feedSamples };
         const signals: Record<string, Signal> = {};
         const snapshots: Record<string, MarketSnapshot> = {};
         const macroScores = getMacroScoresSync();
@@ -286,6 +308,10 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
             history
           );
           snapshots[a.symbol] = snapshot;
+          if (a.symbol === 'XAUUSD' || a.symbol === 'XAGUSD') {
+            const quote = clean[a.symbol] ?? feedSamples[a.symbol]?.quote;
+            if (quote) feedSamples[a.symbol] = { quote, signal, raw: rawFeatures };
+          }
           if (signal) {
             signals[a.symbol] = signal;
             maybeRelaySignal(signal);
@@ -332,7 +358,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
           return { ...a, signalDir: 'FLAT' as const, quality: 'Q2' as const };
         });
 
-        return { ...prev, assets: nextAssets, signals, snapshots, lastUpdated: Date.now(), loading: false };
+        return { ...prev, assets: nextAssets, signals, snapshots, feedSamples, lastUpdated: Date.now(), loading: false };
       });
     },
     []
@@ -374,7 +400,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
       metalsBusy = true;
       try {
         const quotes = await fetchMetalQuotes();
-        if (!cancelled) applyQuotes(quotes, newsRef.current);
+        if (!cancelled) applyQuotes(quotes, newsRef.current, true);
       } finally { metalsBusy = false; }
     };
     const tickForex = async () => {
@@ -398,7 +424,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
       try {
         const [quotes] = await Promise.all([fetchAllQuotes(), tickNews()]);
         if (!cancelled) {
-          applyQuotes(tdOverride(quotes), newsRef.current);
+          applyQuotes(tdOverride(quotes), newsRef.current, true);
           setState((prev) => ({ ...prev, loading: false }));
         }
       } finally {
@@ -446,5 +472,5 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
     };
   }, [applyQuotes]);
 
-  return { ...state, shadow: shadowView };
+  return { ...state, feedStatus, shadow: shadowView };
 }

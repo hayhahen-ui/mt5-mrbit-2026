@@ -32,6 +32,7 @@ import { useFeePreset } from './components/FeePresetSettings';
 import { HelpTab } from './components/tabs/HelpTab';
 import { loadJournal, saveJournal, clearJournal, entryFromPosition, OUTCOME_META } from './lib/journal';
 import { checkNewsFilter, totalScore } from './lib/scoring';
+import { SignalFeedSettings } from './components/SignalFeedSettings';
 import { ShadowPanel } from './components/ShadowPanel';
 import { useMarketData } from './hooks/useMarketData';
 import { SessionClocks } from './components/SessionClocks';
@@ -179,7 +180,7 @@ const Cockpit: React.FC = () => {
   const liveBalance = Number((startBalance + realizedPnl).toFixed(2));
   const liveEquity = Number((liveBalance + floatingPnl).toFixed(2));
   // Dữ liệu thị trường THẬT (hook tự poll + engine đánh giá tín hiệu)
-  const { assets, signals, snapshots, news, newsSource, lastUpdated, shadow } = useMarketData(liveEquity, account.riskPct);
+  const { assets, signals, snapshots, news, newsSource, lastUpdated, shadow, feedStatus } = useMarketData(liveEquity, account.riskPct);
   const [selectedAsset, setSelectedAsset] = useState<Asset>(assets[0]);
   const marketContext: MarketContextState = {
     ...INITIAL_MARKET_CONTEXT, candleRemainingSec: countdown?.remainingSec ?? 0,
@@ -758,6 +759,7 @@ const Cockpit: React.FC = () => {
                     signal={signals[selectedAsset.symbol]}
                     account={liveAccount}
                   />
+                  <SignalFeedSettings status={feedStatus} />
                   {shadow && <ShadowPanel {...shadow} signals={signals} />}
                 </>
               )}

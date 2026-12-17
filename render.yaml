@@ -36,3 +36,9 @@ services:
         sync: false
       - key: NAIVE_AGENT_KEY
         sync: false
+      - key: SIGNAL_WRITE_KEY
+        sync: false
+      - key: SIGNAL_READ_TOKEN
+        sync: false
+      - key: SIGNAL_ORIGIN
+        value: https://mt5-mrbit-2026-v2.onrender.com
