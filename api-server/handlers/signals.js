@@ -4,8 +4,13 @@ import { configured, ins, q } from '../../api/_supa.js';
 const ROOT = '/api/v1/signals';
 const SYMBOLS = ['XAUUSD', 'XAGUSD'];
 const TTL = 60_000;
+const M15_MS = 900_000;
+const barOf = ms => Math.floor(ms / M15_MS) * M15_MS;
+const expired = (p, now) => p.expiresAt <= now || p.barTime !== barOf(now);
+const inBand = (sym, n) => Number.isFinite(n) &&
+  (sym === 'XAUUSD' ? n >= 500 && n <= 20_000 : n >= 5 && n <= 300);
 const FIELDS = new Set((
-  'schemaVersion symbol timeframe basis cadenceSec marketClosed generatedAt expiresAt feeBasis feeUsdPerOz ' +
+  'schemaVersion barTime newsHigh symbol timeframe basis cadenceSec marketClosed generatedAt expiresAt feeBasis feeUsdPerOz ' +
   'signalId revision status direction engine quoteSource quoteAt price baseScore macroAdj finalScore ema20 roc10 ' +
   'atrProxy entry sl tp1 tp2 tp3 rrPlanned rrLive rrNet fomo blockedReasons'
 ).split(' '));
@@ -21,34 +26,35 @@ const secret = s => typeof s === 'string' && /^[A-Za-z0-9._~-]{32,256}$/.test(s)
 export function validSignal(p) {
   if (!p || typeof p !== 'object' || Array.isArray(p)
       || Object.keys(p).length !== FIELDS.size || !Object.keys(p).every(k => FIELDS.has(k))
-      || !SYMBOLS.includes(p.symbol) || p.schemaVersion !== 1 || p.timeframe !== 'M15'
+      || !SYMBOLS.includes(p.symbol) || p.schemaVersion !== 2 || p.timeframe !== 'M15'
       || p.basis !== 'tick-poll' || p.cadenceSec !== 20 || p.feeBasis !== 'EXNESS_RT_USD_OZ'
       || (p.feeUsdPerOz !== null && !(Number.isFinite(p.feeUsdPerOz) && p.feeUsdPerOz >= 0))
       || typeof p.fomo !== 'boolean' || p.marketClosed !== (p.status === 'CLOSED')
       || !Number.isSafeInteger(p.generatedAt) || !Number.isSafeInteger(p.expiresAt)
+      || !Number.isSafeInteger(p.barTime) || p.barTime <= 0 || p.barTime !== barOf(p.generatedAt)
+      || p.signalId !== 'sig-' + p.symbol + '-' + p.barTime || typeof p.newsHigh !== 'boolean'
       || !Number.isSafeInteger(p.revision) || p.revision <= 0 || p.revision > p.generatedAt + 5000
       || !Array.isArray(p.blockedReasons)) return false;
   const missing = p.status === 'CLOSED' || p.status === 'NO_DATA';
   const reasons = p.blockedReasons;
   if (missing || p.status === 'FLAT') {
-    if (p.direction !== 'FLAT' || p.signalId !== 'state-' + p.symbol || p.fomo
+    if (p.direction !== 'FLAT' || p.newsHigh || p.fomo
         || !PLAN.every(k => p[k] === null) || reasons.length !== 1
         || reasons[0] !== (p.marketClosed ? 'MARKET_CLOSED' : p.status)) return false;
     if (missing) return QUOTE.every(k => p[k] === null) && p.expiresAt === p.generatedAt + TTL;
   }
-  if (!Number.isSafeInteger(p.quoteAt) || p.quoteAt > p.generatedAt || p.quoteAt + TTL !== p.expiresAt
+  if (!Number.isSafeInteger(p.quoteAt) || p.quoteAt < p.barTime || p.quoteAt > p.generatedAt || p.quoteAt + TTL !== p.expiresAt
       || p.expiresAt <= p.generatedAt || p.quoteSource !== 'Gold-API'
-      || !positive(p.price) || !positive(p.ema20) || !Number.isFinite(p.roc10)
+      || !inBand(p.symbol, p.price) || !inBand(p.symbol, p.ema20) || !Number.isFinite(p.roc10)
       || !['SMC', 'TREND', 'MEAN_REV'].includes(p.engine)
       || !pct(p.baseScore) || !pct(p.finalScore) || !Number.isInteger(p.macroAdj)
       || p.macroAdj < -12 || p.macroAdj > 8
       || p.finalScore !== Math.max(0, Math.min(100, p.baseScore + p.macroAdj))) return false;
   if (p.status === 'FLAT') return true;
-  if (typeof p.signalId !== 'string' || !/^sig-(XAUUSD|XAGUSD)-[0-9]{1,16}$/.test(p.signalId)
-      || !p.signalId.startsWith('sig-' + p.symbol + '-') || !['BUY', 'SELL'].includes(p.direction)
+  if (!['BUY', 'SELL'].includes(p.direction)
       || !positive(p.atrProxy)) return false;
   const side = p.direction === 'BUY' ? 1 : -1;
-  if (![p.sl, p.entry, p.tp1, p.tp2, p.tp3].every((n, i, a) => positive(n) && (!i || (n - a[i-1]) * side > 0)))
+  if (![p.sl, p.entry, p.tp1, p.tp2, p.tp3].every((n, i, a) => inBand(p.symbol, n) && (!i || (n - a[i-1]) * side > 0)))
     return false;
   const risk = side * (p.price - p.sl), reward = side * (p.tp1 - p.price);
   const plannedRisk = side * (p.entry - p.sl), plannedReward = side * (p.tp1 - p.entry);
@@ -61,10 +67,10 @@ export function validSignal(p) {
   if (valid && fee !== null ? !near(p.rrNet, (reward - fee) / (risk + fee)) : p.rrNet !== null) return false;
   const expected = [];
   if (p.finalScore < 65) expected.push('SCORE_LOW');
-  if (reasons.includes('NEWS_HIGH')) expected.push('NEWS_HIGH');
+  if (p.newsHigh) expected.push('NEWS_HIGH');
   if (p.fomo) expected.push('FOMO');
   if (!valid) expected.push('INVALID_PLAN');
-  else if (plannedReward + eps < 1.6 * plannedRisk || reward + eps < 1.6 * risk) expected.push('RR_LOW');
+  else if (reward / risk < 1.6 || p.rrLive < 1.6 || plannedReward + eps < 1.6 * plannedRisk || reward + eps < 1.6 * risk) expected.push('RR_LOW');
   return p.status === (expected.length ? 'BLOCKED' : 'ACTIVE')
     && reasons.length === expected.length && expected.every((code, i) => reasons[i] === code);
 }
@@ -72,14 +78,15 @@ export function validSignal(p) {
 // Fixed ASCII projection for MQL5. JSON remains the default on the same endpoint.
 export function viewerLine(p, now) {
   const number = n => n === null ? '-' : n.toFixed(8);
-  return ['MR1', p.symbol, now, p.revision, p.expiresAt, p.status, p.direction,
+  return ['MR2', p.symbol, now, p.revision, p.expiresAt, p.status, p.direction,
     p.finalScore ?? '-', ...[p.entry, p.sl, p.tp1, p.tp2, p.tp3, p.rrPlanned, p.rrLive, p.rrNet].map(number),
-    p.fomo ? 1 : 0, p.blockedReasons.join(',') || '-', 'END'].join('|');
+    p.fomo ? 1 : 0, p.blockedReasons.join(',') || '-', p.barTime, p.signalId,
+    number(p.price), number(p.atrProxy), p.newsHigh ? 1 : 0, 'END'].join('|');
 }
 
 const store = {
   ready: configured,
-  publish: p => ins('/rpc/publish_signal_v1', { p }),
+  publish: p => ins('/rpc/publish_signal_v2', { p }),
   read: q,
 };
 
@@ -132,8 +139,9 @@ export function createSignalsHandler(db = store, env = process.env, clock = Date
       if (write) {
         const p = req.body;
         if (!validSignal(p)) return fail(400, 'schema');
-        if (p.generatedAt > now + 5000 || p.expiresAt <= now) return fail(409, 'clock');
+        if (p.generatedAt > now + 5000 || expired(p, now)) return fail(409, 'clock');
         const result = await db.publish(p);
+        if (result === 'invalid') return fail(400, 'schema');
         if (result === 'conflict' || result === 'stale') return fail(409, result);
         if (!['duplicate', 'event', 'heartbeat'].includes(result)) return fail(502, 'ack');
         return res.status(200).json({ ok: true, signalId: p.signalId, revision: p.revision, result });
@@ -161,15 +169,19 @@ export function createSignalsHandler(db = store, env = process.env, clock = Date
         return res.json({ ok: true, serverAt, feeds });
       }
       if (format !== undefined && (format !== 'viewer' || !symbol)) return fail(400, 'format');
-      const rows = await db.read('/signals_current', { ...filter, select: 'payload', order: 'symbol.asc' });
+      // Keep historical events intact. Never project a pre-migration plan as MR2.
+      const rows = (await db.read('/signals_current', { ...filter, select: 'payload', order: 'symbol.asc' }))
+        .filter(r => r.payload?.schemaVersion !== 1);
       const serverAt = clock();
       if (rows.some(r => !validSignal(r.payload))) return fail(502, 'invalid_data');
       if (format === 'viewer') {
         if (rows.length !== 1 || rows[0].payload.symbol !== symbol) return fail(404, 'missing');
+        if (expired(rows[0].payload, serverAt)) return fail(410, 'stale');
         return res.type('text/plain').send(viewerLine(rows[0].payload, serverAt));
       }
       return res.json({ ok: true, serverAt, signals: rows.map(({ payload }) =>
-        ({ ...payload, stale: serverAt >= payload.expiresAt })) });
+        (expired(payload, serverAt) ? { ...payload, status: 'STALE', stale: true }
+          : { ...payload, stale: false })) });
     } catch { return fail(502, 'storage'); }
   };
 }
