@@ -1,0 +1,201 @@
+import type { Quote, Signal } from '../types';
+import type { RawFeatureInputs } from './neural/features';
+import { entryGate } from './signalEngine';
+import { marketClosed } from './sessions';
+import { POSITIONS_API_URL } from './apiHealth';
+
+export const METALS = ['XAUUSD', 'XAGUSD'] as const;
+export type Metal = typeof METALS[number];
+export type Sample = {
+  quote: Quote;
+  signal: Signal | null;
+  raw: Pick<RawFeatureInputs, 'ema20' | 'roc10' | 'historyReady'>;
+};
+export type Samples = Partial<Record<Metal, Sample>>;
+export type Config = { writeKey: string; costs: Record<Metal, number | null> };
+const LOCAL_KEY = 'mrbit-signal-feed-local-v1';
+const CHANGED = 'mrbit-feed-settings';
+const HEARTBEAT = 20_000;
+const TTL = 60_000;
+const validCost = (n: unknown) => n === null || (typeof n === 'number' && Number.isFinite(n) && n >= 0);
+function valid(c: Config) {
+  return typeof c?.writeKey === 'string' && /^[A-Za-z0-9._~-]{32,256}$/.test(c.writeKey)
+    && METALS.every(s => validCost(c.costs?.[s]));
+}
+
+// Intentionally outside settings sync, exports and build-time configuration.
+export function feedConfig(): Config | null {
+  try {
+    const config = JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null');
+    return valid(config) ? config : null;
+  } catch { return null; }
+}
+export function setFeedConfig(config: Config | null) {
+  if (config && !valid(config)) throw new Error('Khóa 32–256 ký tự an toàn và phí không âm.');
+  if (config) localStorage.setItem(LOCAL_KEY, JSON.stringify(config));
+  else localStorage.removeItem(LOCAL_KEY);
+  window.dispatchEvent(new Event(CHANGED));
+}
+
+type Reason = 'MARKET_CLOSED' | 'NO_DATA' | 'FLAT' | 'SCORE_LOW' | 'NEWS_HIGH' | 'FOMO' | 'RR_LOW' | 'INVALID_PLAN';
+const positive = (n: number) => Number.isFinite(n) && n > 0;
+export function buildObservation(symbol: Metal, sample: Sample | undefined,
+  feeUsdPerOz: number | null, now: number) {
+  const closed = marketClosed(new Date(now));
+  const common = {
+    schemaVersion: 1, symbol, timeframe: 'M15', basis: 'tick-poll', cadenceSec: 20,
+    marketClosed: closed, generatedAt: now, expiresAt: now + TTL,
+    feeBasis: 'EXNESS_RT_USD_OZ', feeUsdPerOz,
+  };
+  const empty = {
+    ...common, signalId: 'state-' + symbol, status: closed ? 'CLOSED' : 'NO_DATA',
+    direction: 'FLAT', engine: null, quoteSource: null, quoteAt: null, price: null,
+    baseScore: null, macroAdj: null, finalScore: null, ema20: null, roc10: null, atrProxy: null,
+    entry: null, sl: null, tp1: null, tp2: null, tp3: null,
+    rrPlanned: null, rrLive: null, rrNet: null, fomo: false,
+    blockedReasons: [closed ? 'MARKET_CLOSED' : 'NO_DATA'] as Reason[],
+  };
+  if (closed || !sample) return empty;
+  const { quote: q, signal: s, raw } = sample;
+  // Never use the time of a React render or the forex poll as a metal quote time.
+  if (!s || s.symbol !== symbol || q.symbol !== symbol || q.source !== 'LIVE'
+      || q.sourceName !== 'Gold-API' || !positive(q.price) || !Number.isSafeInteger(q.updatedAt)
+      || q.updatedAt > now || now - q.updatedAt >= TTL || !raw.historyReady
+      || !positive(raw.ema20) || !Number.isFinite(raw.roc10) || s.baseScore == null) return empty;
+  const macroAdj = s.macroAdj ?? 0;
+  const finalScore = Math.max(0, Math.min(100, s.baseScore + macroAdj));
+  const observed = {
+    ...empty, quoteAt: q.updatedAt, quoteSource: q.sourceName, price: q.price,
+    expiresAt: q.updatedAt + TTL, ema20: raw.ema20, roc10: raw.roc10,
+    engine: s.engine, baseScore: s.baseScore, macroAdj, finalScore,
+  };
+  // The engine creates a fresh id on every FLAT sample. Collapse it to one state.
+  if (s.direction === 'FLAT') return { ...observed, status: 'FLAT', blockedReasons: ['FLAT'] as Reason[] };
+  const { entryPrice: entry, stopLoss: sl, tp1, tp2, tp3, atrAtEntry: atr } = s;
+  const sign = s.direction === 'BUY' ? 1 : -1;
+  const prices = [sl, entry, tp1, tp2, tp3];
+  if (!atr || !positive(atr) || !prices.every((n, i) => positive(n) &&
+      (!i || (n - prices[i - 1]) * sign > 0))) return empty;
+  const gate = entryGate(s, q.price);
+  const blockedReasons: Reason[] = [];
+  if (finalScore < 65) blockedReasons.push('SCORE_LOW');
+  if (s.isHeadsUp) blockedReasons.push('NEWS_HIGH');
+  if (gate.fomo) blockedReasons.push('FOMO');
+  if (!gate.valid) blockedReasons.push('INVALID_PLAN');
+  else if (gate.reasons.length > Number(gate.fomo)) blockedReasons.push('RR_LOW');
+  // Gold-API is a reference price. Charge the configured Exness round trip once,
+  // in USD/oz. Never assume Vantage fees, an executable fill or zero cost.
+  const risk = sign * (q.price - sl), reward = sign * (tp1 - q.price);
+  const rrNet = gate.valid && feeUsdPerOz !== null
+    ? (reward - feeUsdPerOz) / (risk + feeUsdPerOz) : null;
+  return {
+    ...observed, signalId: s.id, direction: s.direction, atrProxy: atr, entry, sl, tp1, tp2, tp3,
+    status: blockedReasons.length ? 'BLOCKED' : 'ACTIVE', rrPlanned: gate.rrTp1,
+    rrLive: gate.valid ? gate.rr : null, rrNet, fomo: gate.fomo, blockedReasons,
+  };
+}
+export type Observation = ReturnType<typeof buildObservation> & { revision: number };
+
+function materialKey(row: ReturnType<typeof buildObservation>) {
+  const { generatedAt, expiresAt, quoteAt, price, ema20, roc10, rrLive, rrNet, ...plan } = row;
+  return JSON.stringify(plan);
+}
+
+async function post(row: Observation, key: string) {
+  const response = await fetch(POSITIONS_API_URL + '/api/v1/signals', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+    body: JSON.stringify(row), credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  const ack = await response.json();
+  if (ack?.ok !== true || ack.signalId !== row.signalId || ack.revision !== row.revision)
+    throw new Error('ACK');
+}
+
+export type FeedStatus = Partial<Record<Metal, string>>;
+export function createPublisher(send = post, clock = Date.now, config = feedConfig,
+  report: (s: FeedStatus) => void = () => {}) {
+  type Work = { row: Observation; material: string };
+  type Channel = { ack?: Work; pending?: Work; busy?: boolean; dirty?: boolean; rev: number };
+  const channels: Record<Metal, Channel> = { XAUUSD: { rev: 0 }, XAGUSD: { rev: 0 } };
+  let latest: Samples = {}, key = '', status: FeedStatus = {};
+  async function flush(symbol: Metal, settings: Config) {
+    const c = channels[symbol];
+    if (c.busy) { c.dirty = true; return; }
+    const now = clock();
+    const fresh = buildObservation(symbol, latest[symbol], settings.costs[symbol], now);
+    const material = materialKey(fresh);
+    if (!c.pending && c.ack?.material === material && now - c.ack.row.generatedAt < HEARTBEAT) return;
+    // Retry a lost ACK with the identical id + revision. A newer plan supersedes
+    // unsent work, particularly a FLAT/NO_DATA that invalidates the old setup.
+    if (!c.pending || c.pending.material !== material || c.pending.row.expiresAt <= now
+        || now - c.pending.row.generatedAt >= HEARTBEAT) {
+      c.rev = Math.max(now, c.rev + 1);
+      c.pending = { material, row: { ...fresh, revision: c.rev } };
+    }
+    const job = c.pending;
+    c.busy = true;
+    try {
+      await send(job.row, settings.writeKey);
+      if (job === c.pending) {
+        c.ack = job;
+        c.pending = undefined;
+        status[symbol] = 'ACK ' + new Date(clock()).toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+      }
+    } catch (e) {
+      if (job === c.pending) {
+        const msg = e instanceof Error && /^HTTP \d{3}$/.test(e.message) ? e.message : 'Chưa xác nhận';
+        status[symbol] = msg + ' · sẽ thử lại';
+        if (msg === 'HTTP 409') c.pending = undefined;
+      }
+    } finally {
+      c.busy = false;
+      report({ ...status });
+      if (c.dirty) { c.dirty = false; await pump(undefined, symbol); }
+    }
+  }
+  async function pump(samples?: Samples, only?: Metal) {
+    if (samples) latest = samples;
+    const settings = config();
+    if ((settings?.writeKey ?? '') !== key) {
+      key = settings?.writeKey ?? '';
+      for (const c of Object.values(channels)) c.ack = c.pending = undefined;
+      status = {};
+      report(status);
+    }
+    if (settings) await Promise.all((only ? [only] : METALS).map(s => flush(s, settings)));
+  }
+  return pump;
+}
+
+export function startFeed(samples: () => Samples, report: (s: FeedStatus) => void) {
+  let stopped = false;
+  const pump = createPublisher(post, Date.now, () => stopped ? null : feedConfig(),
+    s => { if (!stopped) report(s); });
+  let leader = false;
+  let release: (() => void) | undefined;
+  const update = () => {
+    if (!stopped && leader) void pump(samples()).catch(() => { /* isolate observer failures */ });
+  };
+  // Only one tab per browser profile writes the feed. Closing it transfers the lock.
+  if (navigator.locks) {
+    void navigator.locks.request('mrbit-feed-writer', async () => {
+      if (stopped) return;
+      leader = true;
+      update();
+      await new Promise<void>(resolve => { release = resolve; });
+    }).catch(() => { if (!stopped) report({ XAUUSD: 'Lỗi khóa tab', XAGUSD: 'Lỗi khóa tab' }); });
+  } else leader = true;
+  const onStorage = (e: StorageEvent) => { if (e.key === LOCAL_KEY || e.key === null) update(); };
+  window.addEventListener(CHANGED, update);
+  window.addEventListener('storage', onStorage);
+  const timer = window.setInterval(update, 5000);
+  update();
+  return { update, stop() {
+    stopped = true;
+    release?.();
+    window.clearInterval(timer);
+    window.removeEventListener('storage', onStorage);
+    window.removeEventListener(CHANGED, update);
+  } };
+}
