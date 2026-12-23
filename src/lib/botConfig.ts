@@ -23,14 +23,23 @@ export function loadBotConfig(): BotConfig {
     return c;
   } catch { return defaultBotConfig(); }
 }
+export const BOT_STOP_KEY = 'mrbit-bot-stop-v1';
 export function saveBotConfig(c: BotConfig): BotConfig {
+  const stored = loadBotConfig();
+  // STOP thắng tuyệt đối: tab cũ Apply không bật lại được sau STOP (NT1 GPT 23/12).
+  const stopped = localStorage.getItem(BOT_STOP_KEY) === '1';
+  if (!c.enabled) localStorage.setItem(BOT_STOP_KEY, '1');
+  else if (stopped && c.version <= stored.version) c = { ...c, enabled: false };
+  else localStorage.removeItem(BOT_STOP_KEY);
+  const fin = (n: number, floor: number) => Number.isFinite(n) ? Math.max(floor, n) : floor;
   const next = { ...c, mode: 'PAPER' as const,
-    minScore: Math.max(65, c.minScore), minRr: Math.max(1.6, c.minRr),
-    version: (c.version || 1) + 1, updatedAt: Date.now() };
+    minScore: fin(c.minScore, 65), minRr: fin(c.minRr, 1.6),
+    lot: Number.isFinite(c.lot) ? Math.max(0.01, Math.min(0.1, c.lot)) : 0.01,
+    version: Math.max(stored.version, c.version || 1) + 1, updatedAt: Date.now() };
   localStorage.setItem(BOT_KEY, JSON.stringify(next));
   return next;
 }
 export const botConfigHash = (c: BotConfig) =>
-  [c.version, c.minScore, c.minRr, c.symbols.join(','), c.lot, c.softTpUsd, c.softSlUsd, c.cooldownMin].join('|');
+  [c.version, c.minScore, c.minRr, c.symbols.join(','), c.lot, c.softTpUsd, c.softSlUsd, c.cooldownMin, c.blockNewsHigh, c.blockFomo].join('|');
 export const idempotencyKey = (mode: string, symbol: string, barTs: number, side: string) =>
   `${mode}:${symbol}:M15:${barTs}:${side}`;

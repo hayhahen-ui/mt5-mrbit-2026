@@ -246,7 +246,7 @@ ${rows}
 
   return (
     <div className="space-y-4">
-      <BotPanel openPositions={positions.length} todayPnlUsd={totalUsd} />
+      <BotPanel openPositions={positions.length} todayPnlUsd={realizedPnlNetUsdClean(journal.filter((j) => new Date(j.closeTime).toDateString() === new Date().toDateString())).total} />
       <MarkVerification />
       <button onClick={() => setShowShared(!showShared)} className="text-[11px] font-mono text-sky-300 border border-[#1e2b48] rounded-lg px-3 py-1.5">
         {showShared ? 'Ẩn' : 'Hiện'} journal chia sẻ đa thiết bị
