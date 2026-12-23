@@ -12,6 +12,7 @@
  */
 import express from 'express';
 import signals from './handlers/signals.js';
+import cockpitReport from './handlers/cockpit-report.js';
 import positions from './handlers/positions.js';
 import positionClose from './handlers/position-close.js';
 import positionUpdate from './handlers/position-update.js';
@@ -27,6 +28,7 @@ app.all(['/api/v1/signals', '/api/v1/signals/latest', '/api/v1/signals/events', 
   express.json({ limit: '8kb', inflate: false }),
   (req, res, next) => signals(req, res).catch(next),
   (err, req, res, next) => res.status(err.status === 413 ? 413 : 400).json({ ok: false, error: 'request' }));
+app.all('/api/v1/cockpit-report', (req, res, next) => cockpitReport(req, res).catch(next));
 app.use(express.json({ limit: '1mb' }));
 
 const mount = (path, handler) => {
