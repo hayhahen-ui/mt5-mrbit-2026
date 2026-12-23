@@ -1,0 +1,14 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MT5 Cockpit Shadow</title><style>body{background:#0b1220;color:#e5edf7;font-family:system-ui;margin:24px}pre{background:#111a2e;padding:16px;border-radius:12px;overflow:auto}.ok{color:#34d399}.warn{color:#fbbf24}</style></head>
+<body><h1>MT5 Cockpit Shadow (read-only)</h1><p id="s">Đang gọi API shadow…</p><pre id="o"></pre>
+<script>
+async function load(){
+ try{
+  const r=await fetch('https://mt5-mrbit-2026-api.onrender.com/api/v1/cockpit-report',{headers:{'X-Cockpit-Client':'shadow-1'}});
+  const t=await r.text();
+  document.getElementById('s').innerHTML=r.ok?'<span class="ok">Shadow đang trả dữ liệu thật</span>':'<span class="warn">Shadow đang bật, fail-closed HTTP '+r.status+' — chờ publisher bổ sung scoreComponents/session/RSI14</span>';
+  document.getElementById('o').textContent=t;
+ }catch(e){document.getElementById('s').textContent='Lỗi gọi API: '+e}
+}
+load();setInterval(load,30000);
+</script></body></html>
