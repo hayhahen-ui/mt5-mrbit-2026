@@ -116,9 +116,24 @@ export function saveKnowledge(list: KnowledgeEntry[]): void {
   }
 }
 
+export function knowledgeKey(e: Pick<KnowledgeEntry, 'rule' | 'conditions'>): string {
+  return e.rule.trim().toLowerCase() + '|' + JSON.stringify(e.conditions || []);
+}
+
 export function addKnowledge(e: KnowledgeEntry): KnowledgeEntry[] {
+  // Cấm trùng khi promote (GPT+Gemini+Grok thống nhất 23/12/2026):
+  // cùng rule+conditions thì cập nhật bản cũ, giữ mẫu cao nhất, không tạo mới.
+  // Tự động tối đa NGHIÊN CỨU; CẢNH BÁO cần mẫu >=30 và điều kiện cụ thể; không tự CHẶN.
   const list = loadKnowledge();
-  list.push(e);
+  const safe: KnowledgeEntry = { ...e,
+    effect: e.effect === 'block' ? 'research'
+      : e.effect === 'warn' && (e.sampleSize < 30 || !(e.conditions || []).length) ? 'research' : (e.effect || 'research') };
+  const i = list.findIndex((x) => x.active && knowledgeKey(x) === knowledgeKey(safe));
+  if (i >= 0) {
+    const old = list[i];
+    list[i] = { ...old, sampleSize: Math.max(old.sampleSize, safe.sampleSize),
+      confidence: safe.confidence, updatedAt: Date.now() };
+  } else list.push(safe);
   saveKnowledge(list);
   return list;
 }

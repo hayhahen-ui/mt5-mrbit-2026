@@ -147,6 +147,17 @@ export const KaizenEnginePanel: React.FC<Props> = ({ journal, kaizen }) => {
   }, [findings.length]);
 
   const activeFindings = findings.filter((f) => f.status === 'moi' || f.status === 'dang-theo-doi');
+  // Khử trùng hiển thị kho: cùng rule giữ bản mẫu cao nhất, bản trùng ẩn (không xóa).
+  const dedupKnowledge = (() => {
+    const by = new Map<string, KnowledgeEntry>();
+    for (const k of knowledge) {
+      const key = k.rule.trim().toLowerCase();
+      const old = by.get(key);
+      if (!old || k.sampleSize > old.sampleSize) by.set(key, k);
+    }
+    return [...by.values()];
+  })();
+  const dupHidden = knowledge.length - dedupKnowledge.length;
 
   return (
     <div className="glass-panel p-5 space-y-4">
@@ -208,14 +219,14 @@ export const KaizenEnginePanel: React.FC<Props> = ({ journal, kaizen }) => {
       <div className="space-y-2 pt-1">
         <div className="flex items-center gap-2 text-xs font-bold text-slate-300">
           <BookOpen size={14} className="text-violet-400" />
-          KHO KIẾN THỨC — LUẬT ĐÃ KIỂM CHỨNG ({knowledge.filter((k) => k.active).length} đang hiệu lực)
+          KHO KIẾN THỨC — LUẬT ĐÃ KIỂM CHỨNG ({dedupKnowledge.filter((k) => k.active).length} đang hiệu lực{dupHidden > 0 ? ` · đã ẩn ${dupHidden} bản trùng` : ''})
         </div>
-        {knowledge.length === 0 ? (
+        {dedupKnowledge.length === 0 ? (
           <div className="text-[11px] text-slate-500 bg-[#0b0f19] p-3 rounded-lg border border-[#1e2b48] text-center">
             Chưa có luật nào. Duyệt finding ở trên để đưa vào kho — Phase C (cổng RADAR) sẽ dùng kho này để lọc nhiễu.
           </div>
         ) : (
-          knowledge.map((k) => (
+          dedupKnowledge.map((k) => (
             <div key={k.id} className={`p-2.5 rounded-lg border text-[11px] ${k.active ? 'bg-[#0b0f19] border-[#1e2b48]' : 'bg-[#0b0f19]/50 border-[#1e2b48]/50 opacity-60'}`}>
               <div className="flex items-center gap-2 flex-wrap">
                 <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded border ${k.label === 'FACT' ? 'text-emerald-300 border-emerald-500/40' : k.label === 'TINH_TOAN' ? 'text-sky-300 border-sky-500/40' : 'text-slate-400 border-slate-500/40'}`}>{k.label}</span>
