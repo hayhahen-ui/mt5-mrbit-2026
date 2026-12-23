@@ -801,7 +801,7 @@ const Cockpit: React.FC = () => {
                 />
               )}
               {activeTab === 'FLOW' && <DataFlowTab />}
-              {activeTab === 'LOG' && <LogTab key={`log-${lastUpdated}-${journal.length}`} journal={journal} positions={positions} onClearJournal={handleClearJournal} onClearKaizen={() => { clearKaizen(); showToast('Đã xóa nhật ký Kaizen.'); }} onResetAll={handleResetAll} resetMark={resetMark} />}
+              {activeTab === 'LOG' && <LogTab journal={journal} positions={positions} onClearJournal={handleClearJournal} onClearKaizen={() => { clearKaizen(); showToast('Đã xóa nhật ký Kaizen.'); }} onResetAll={handleResetAll} resetMark={resetMark} />}
               {activeTab === 'HELP' && <HelpTab />}
             </div>
           )}

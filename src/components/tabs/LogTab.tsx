@@ -10,6 +10,7 @@ import { entryPnlNetUsd, fmtUsd, realizedPnlNetUsd, realizedPnlNetUsdClean } fro
 import { verifyRows, decidedStats, reconcile, dataQuality, symbolSubtotals, VerifyRow } from '../../lib/reportVerify';
 import { subscribeVerify, verifyCsv, verifySnapshot, verifyStats } from '../../lib/verifyStore';
 import { SharedPanel } from '../SharedPanel';
+import { BotPanel } from '../BotPanel';
 import { BenchmarkPanel } from '../BenchmarkPanel';
 import { KaizenEnginePanel } from '../KaizenEnginePanel';
 
@@ -134,6 +135,10 @@ function MarkVerification() {
 
 export const LogTab: React.FC<LogTabProps> = ({ journal, positions = [], onClearJournal, onClearKaizen, onResetAll, resetMark }) => {
   const [range, setRange] = useState<RangeKey>('ALL');
+  const [page, setPage] = useState(0);
+  const [showShared, setShowShared] = useState(false);
+  const [showBench, setShowBench] = useState(false);
+  const [showKaizen, setShowKaizen] = useState(false);
   const stats = calcJournalStats(journal);
   const curve = equityCurve(journal);
 
@@ -193,10 +198,11 @@ export const LogTab: React.FC<LogTabProps> = ({ journal, positions = [], onClear
   // Phân tích Kaizen trên TOÀN BỘ lịch sử (nóng + IndexedDB); khởi đầu dùng cache nóng cho nhanh
   const [kaizen, setKaizen] = useState<KaizenAnalysis>(() => analyzeKaizen());
   useEffect(() => {
+    if (!showKaizen) return;
     let alive = true;
     analyzeKaizenFull().then((full) => { if (alive) setKaizen(full); }).catch(() => { /* giữ cache nóng */ });
     return () => { alive = false; };
-  }, []);
+  }, [showKaizen]);
 
   const handleDownloadReport = () => {
     const rows = journal
@@ -240,8 +246,12 @@ ${rows}
 
   return (
     <div className="space-y-4">
+      <BotPanel openPositions={positions.length} todayPnlUsd={realizedPnlNetUsdClean(journal.filter((j) => new Date(j.closeTime).toDateString() === new Date().toDateString())).total} />
       <MarkVerification />
-      <SharedPanel journal={journal} positions={positions} />
+      <button onClick={() => setShowShared(!showShared)} className="text-[11px] font-mono text-sky-300 border border-[#1e2b48] rounded-lg px-3 py-1.5">
+        {showShared ? 'Ẩn' : 'Hiện'} journal chia sẻ đa thiết bị
+      </button>
+      {showShared && <SharedPanel journal={journal} positions={positions} />}
       {/* REPORT — bộ lọc + 4 thẻ kiểu EA Autopilot */}
       <div className="glass-panel p-5 space-y-4">
         <div className="flex items-center justify-between flex-wrap gap-2">
@@ -512,13 +522,16 @@ ${rows}
       </div>
 
       {/* ĐỐI ỨNG BENCHMARK — so sánh với strategy tham chiếu (kaizen) */}
-      <BenchmarkPanel
+      <button onClick={() => setShowBench(!showBench)} className="text-[11px] font-mono text-sky-300 border border-[#1e2b48] rounded-lg px-3 py-1.5">
+        {showBench ? 'Ẩn' : 'Hiện'} đối ứng benchmark
+      </button>
+      {showBench && <BenchmarkPanel
         systemStats={fs}
         systemCurve={equityCurve(fj)}
         systemUsd={totalUsd}
         cutoff={cutoff}
         range={range}
-      />
+      />}
 
       {/* Đường cong tăng trưởng R (toàn thời gian) */}
       <div className="glass-panel p-5 space-y-3">
@@ -588,7 +601,7 @@ ${rows}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1e2b48] font-mono">
-                {[...journal].reverse().map((j) => (
+                {[...journal].reverse().slice(page * 25, page * 25 + 25).map((j) => (
                   <tr key={j.id} className="hover:bg-[#17223b]/40">
                     <td className="py-2 text-slate-400 text-[11px]">{fmtLocalTime(j.closeTime)}</td>
                     <td className="font-bold text-slate-200">{j.symbol}</td>
@@ -616,6 +629,15 @@ ${rows}
         )}
       </div>
 
+      <div className="flex items-center gap-2 text-[11px] font-mono">
+        <button disabled={page === 0} onClick={() => setPage(page - 1)} className="px-2 py-1 border border-[#1e2b48] rounded disabled:opacity-40">Trang trước</button>
+        <span className="text-slate-400">Trang {page + 1}/{Math.max(1, Math.ceil(journal.length / 25))} · 25 lệnh/trang</span>
+        <button disabled={(page + 1) * 25 >= journal.length} onClick={() => setPage(page + 1)} className="px-2 py-1 border border-[#1e2b48] rounded disabled:opacity-40">Trang sau</button>
+      </div>
+      <button onClick={() => setShowKaizen(!showKaizen)} className="text-[11px] font-mono text-sky-300 border border-[#1e2b48] rounded-lg px-3 py-1.5">
+        {showKaizen ? 'Ẩn' : 'Hiện'} phân tích Kaizen + Kaizen Engine
+      </button>
+      {showKaizen && (<>
       {/* PHÂN TÍCH KAIZEN — yếu tố nào đang hiệu quả */}
       <div className="glass-panel p-5 space-y-4">
         <div className="flex items-center justify-between">
@@ -718,6 +740,7 @@ ${rows}
 
       {/* KAIZEN ENGINE — sinh finding từ dữ liệu thật → kho kiến thức */}
       <KaizenEnginePanel journal={fj} kaizen={kaizen} />
+      </>)}
 
       {/* Export + Xóa sổ + Reset toàn bộ */}
       <div className="glass-panel p-5 flex flex-wrap items-center justify-between gap-4">
