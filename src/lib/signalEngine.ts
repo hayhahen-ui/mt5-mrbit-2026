@@ -7,7 +7,7 @@ import { ENGINE_NAMES, EngineId } from './engines';
 import { newsNearSymbol } from './news';
 import { RawFeatureInputs } from './neural/features';
 import { evalSessions, marketClosed } from './sessions';
-import { pipSizeOf, usdPerPipPerLot } from './account';
+import { feePriceDistance, pipSizeOf, usdPerPipPerLot } from './account';
 import { currenciesForSymbol } from './symbolNews';
 
 /**
@@ -22,24 +22,44 @@ export const WARMUP_MIN = 20;
 const MAX_HISTORY = 120;
 export const MIN_RR = 1.6;
 
-/** So sánh khoảng giá trước khi làm tròn RR để hiển thị. */
-export function entryGate(signal: Pick<Signal, 'direction' | 'entryPrice' | 'stopLoss' | 'tp1' | 'atrAtEntry'>, price: number) {
-  const side = signal.direction === 'BUY' ? 1 : -1;
+/** Cổng RR net sau phí Standard (spread) + FOMO; xuất kèm rrGross/rrPlannedGross cho wire MR2. */
+export function entryGate(
+  signal: Pick<Signal, 'symbol' | 'direction' | 'entryPrice' | 'stopLoss' | 'tp1' | 'atrAtEntry'>,
+  price: number,
+  minRr = MIN_RR
+) {
+  const side = signal.direction === 'BUY' ? 1 : signal.direction === 'SELL' ? -1 : 0;
+  const cost = feePriceDistance(signal.symbol, 'standard', price);
   const risk = side * (price - signal.stopLoss);
   const reward = side * (signal.tp1 - price);
-  const valid = signal.direction !== 'FLAT' && Number.isFinite(risk) && risk > 0 && Number.isFinite(reward) && reward > 0;
-  const rr = valid ? reward / risk : 0;
-  const eps = 4 * Number.EPSILON * Math.max(Math.abs(price), Math.abs(signal.tp1), Math.abs(signal.stopLoss));
   const plannedRisk = side * (signal.entryPrice - signal.stopLoss);
   const plannedReward = side * (signal.tp1 - signal.entryPrice);
-  const rrTp1 = plannedRisk > 0 ? plannedReward / plannedRisk : 0;
-  const lowRR = !valid || !(plannedRisk > 0) || plannedReward + eps < MIN_RR * plannedRisk ||
-    reward + eps < MIN_RR * risk;
-  const fomo = !!signal.atrAtEntry && side * (price - signal.entryPrice) > signal.atrAtEntry * 0.5 + eps;
-  const reasons = [];
-  if (lowRR) reasons.push('RR TP1 < 1,6');
+  const planValid =
+    side !== 0 &&
+    Number.isFinite(cost) &&
+    cost >= 0 &&
+    Number.isFinite(plannedRisk) &&
+    plannedRisk > 0 &&
+    Number.isFinite(plannedReward) &&
+    plannedReward > 0;
+  const valid = planValid && Number.isFinite(risk) && risk > 0 && Number.isFinite(reward) && reward > 0;
+  const rrGross = valid ? reward / risk : 0;
+  const rrPlannedGross = planValid ? plannedReward / plannedRisk : 0;
+  const rr = valid ? (reward - cost) / (risk + cost) : 0;
+  const rrTp1 = planValid ? (plannedReward - cost) / (plannedRisk + cost) : 0;
+  const eps = 4 * Number.EPSILON * Math.max(Math.abs(price), Math.abs(signal.tp1), Math.abs(signal.stopLoss));
+  const lowRR =
+    !valid ||
+    plannedReward - cost + eps < minRr * (plannedRisk + cost) ||
+    reward - cost + eps < minRr * (risk + cost);
+  const fomo =
+    side !== 0 &&
+    !!signal.atrAtEntry &&
+    side * (price - signal.entryPrice) > signal.atrAtEntry * 0.5 + eps;
+  const reasons: string[] = [];
+  if (lowRR) reasons.push(`RR net TP1 < ${String(minRr).replace('.', ',')}`);
   if (fomo) reasons.push('FOMO > 0,5×ATR');
-  return { rr, rrTp1, fomo, reasons, valid };
+  return { rr, rrTp1, rrGross, rrPlannedGross, cost, fomo, reasons, valid };
 }
 
 

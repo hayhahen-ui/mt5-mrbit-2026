@@ -86,6 +86,12 @@ export function pipSizeOf(symbol) {
   if (FOREX.includes(symbol)) return 0.0001;
   return 0.1;
 }
+export function feePriceDistance(symbol) {
+  if (symbol === 'XAUUSD') return FEE.xauSpreadUsdPerOz + FEE.commissionPerLotRt / 100;
+  if (symbol === 'XAGUSD') return FEE.xagSpreadUsdPerOz;
+  if (FOREX.includes(symbol)) return FEE.forexSpreadPips * pipSizeOf(symbol);
+  return Number.NaN;
+}
 export function usdPerPipPerLot(symbol, price) {
   if (symbol.includes('JPY')) return price && price > 0 ? 1000 / price : 6.3;
   if (symbol === 'XAGUSD') return 50;

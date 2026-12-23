@@ -1,45 +1,130 @@
 // Cấu hình bot paper — version hóa để Kaizen so theo cohort (GPT/Gemini/Grok 23/12/2026).
-// Mặc định OFF, chỉ PAPER. Sàn cứng score>=65, RR>=1.6 không hạ được qua UI.
+// Mặc định OFF, chỉ PAPER. Sàn cứng score>=65, RR net>=1.6, chặn FOMO/tin HIGH không hạ qua UI.
+export type BotSymbol = 'XAUUSD' | 'XAGUSD';
+export const BOT_SYMBOLS: readonly BotSymbol[] = ['XAUUSD', 'XAGUSD'];
+
 export type BotConfig = {
   enabled: boolean; mode: 'PAPER'; minScore: number; minRr: number;
-  symbols: string[]; lot: number; softTpUsd: number; softSlUsd: number;
+  symbols: BotSymbol[]; lot: number; softTpUsd: number; softSlUsd: number;
   cooldownMin: number; blockNewsHigh: boolean; blockFomo: boolean;
   version: number; updatedAt: number;
 };
+
 export const BOT_KEY = 'mrbit-bot-config-v1';
+export const BOT_STOP_KEY = 'mrbit-bot-stop-v1';
+export const BOT_CFG_EVENT = 'mrbit-bot-config-changed';
+export const M15_MS = 900_000;
+
+export type KvStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+const defaultStore = (): KvStore | null => {
+  try { return globalThis.localStorage ?? null; } catch { return null; }
+};
+
 export const defaultBotConfig = (): BotConfig => ({
   enabled: false, mode: 'PAPER', minScore: 65, minRr: 1.6,
   symbols: ['XAUUSD', 'XAGUSD'], lot: 0.01, softTpUsd: 5, softSlUsd: 2,
   cooldownMin: 15, blockNewsHigh: true, blockFomo: true, version: 1, updatedAt: 0,
 });
-export function loadBotConfig(): BotConfig {
+
+const clamp = (n: number, lo: number, hi: number, fb: number) =>
+  Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fb;
+
+/** Kiểm tra chốt chặn khẩn cấp STOP (lỗi đọc storage => fail-closed coi như đang STOP). */
+export function isBotStopped(store: KvStore | null = defaultStore()): boolean {
+  try { return !store || store.getItem(BOT_STOP_KEY) === '1'; } catch { return true; }
+}
+
+export function sanitizeBotConfig(raw: Partial<BotConfig>): BotConfig {
+  const syms = Array.isArray(raw.symbols)
+    ? [...new Set(raw.symbols.filter((s): s is BotSymbol => s === 'XAUUSD' || s === 'XAGUSD'))]
+    : (['XAUUSD', 'XAGUSD'] as BotSymbol[]);
+  return {
+    enabled: raw.enabled === true,
+    mode: 'PAPER',
+    minScore: Math.round(clamp(Number(raw.minScore), 65, 100, 65)),
+    minRr: Number(clamp(Number(raw.minRr), 1.6, 10, 1.6).toFixed(2)),
+    symbols: syms,
+    lot: Number(clamp(Number(raw.lot), 0.01, 0.1, 0.01).toFixed(2)),
+    softTpUsd: Number(clamp(Number(raw.softTpUsd), 0, 1000, 5).toFixed(2)),
+    softSlUsd: Number(clamp(Number(raw.softSlUsd), 0, 1000, 2).toFixed(2)),
+    cooldownMin: Math.round(clamp(Number(raw.cooldownMin), 0, 1440, 15)),
+    blockNewsHigh: true,
+    blockFomo: true,
+    version: Math.max(1, Math.trunc(clamp(Number(raw.version), 1, 1e9, 1))),
+    updatedAt: Math.trunc(clamp(Number(raw.updatedAt), 0, 1e15, 0)),
+  };
+}
+
+export function loadBotConfig(store: KvStore | null = defaultStore()): BotConfig {
+  if (!store) return defaultBotConfig();
   try {
-    const raw = JSON.parse(localStorage.getItem(BOT_KEY) || 'null');
-    if (!raw || typeof raw !== 'object') return defaultBotConfig();
-    const c = { ...defaultBotConfig(), ...raw, mode: 'PAPER' as const };
-    c.minScore = Math.max(65, Math.min(100, Number(c.minScore) || 65));
-    c.minRr = Math.max(1.6, Number(c.minRr) || 1.6);
-    c.lot = Math.max(0.01, Math.min(0.1, Number(c.lot) || 0.01));
-    return c;
+    const raw = JSON.parse(store.getItem(BOT_KEY) || 'null');
+    const c = raw && typeof raw === 'object' ? sanitizeBotConfig(raw) : defaultBotConfig();
+    return isBotStopped(store) ? { ...c, enabled: false } : c;
   } catch { return defaultBotConfig(); }
 }
-export const BOT_STOP_KEY = 'mrbit-bot-stop-v1';
-export function saveBotConfig(c: BotConfig): BotConfig {
-  const stored = loadBotConfig();
-  // STOP thắng tuyệt đối: tab cũ Apply không bật lại được sau STOP (NT1 GPT 23/12).
-  const stopped = localStorage.getItem(BOT_STOP_KEY) === '1';
-  if (!c.enabled) localStorage.setItem(BOT_STOP_KEY, '1');
-  else if (stopped && c.version <= stored.version) c = { ...c, enabled: false };
-  else localStorage.removeItem(BOT_STOP_KEY);
-  const fin = (n: number, floor: number) => Number.isFinite(n) ? Math.max(floor, n) : floor;
-  const next = { ...c, mode: 'PAPER' as const,
-    minScore: fin(c.minScore, 65), minRr: fin(c.minRr, 1.6),
-    lot: Number.isFinite(c.lot) ? Math.max(0.01, Math.min(0.1, c.lot)) : 0.01,
-    version: Math.max(stored.version, c.version || 1) + 1, updatedAt: Date.now() };
-  localStorage.setItem(BOT_KEY, JSON.stringify(next));
+
+function commitConfig(next: BotConfig, store: KvStore | null): BotConfig {
+  if (store) {
+    try { store.setItem(BOT_KEY, JSON.stringify(next)); } catch { /* quota */ }
+  }
+  try { globalThis.dispatchEvent?.(new Event(BOT_CFG_EVENT)); } catch { /* Node */ }
   return next;
 }
+
+/** STOP thắng tuyệt đối: chốt BOT_STOP_KEY trước khi đọc JSON, chặn mọi tab cũ tự bật lại. */
+export function stopBot(store: KvStore | null = defaultStore(), now = Date.now()): BotConfig {
+  try { store?.setItem(BOT_STOP_KEY, '1'); } catch { /* quota */ }
+  const stored = loadBotConfig(store);
+  return commitConfig({ ...stored, enabled: false, version: stored.version + 1, updatedAt: now }, store);
+}
+
+/** Ngừng mở lệnh mới (không khóa chốt khẩn cấp, vẫn tự đóng TP/SL vị thế đang mở). */
+export function pauseBot(store: KvStore | null = defaultStore(), now = Date.now()): BotConfig {
+  const stored = loadBotConfig(store);
+  return commitConfig({ ...stored, enabled: false, version: stored.version + 1, updatedAt: now }, store);
+}
+
+/** Bật bot paper có kiểm tra CAS: tab cũ stale (expectedVersion !== stored.version) bị từ chối. */
+export function armBot(expectedVersion: number, store: KvStore | null = defaultStore(), now = Date.now()): BotConfig {
+  if (!store) return defaultBotConfig();
+  const stored = loadBotConfig(store);
+  if (expectedVersion !== stored.version) return stored;
+  try { store.removeItem(BOT_STOP_KEY); } catch { return stored; }
+  return commitConfig({ ...stored, enabled: true, version: stored.version + 1, updatedAt: now }, store);
+}
+
+/** Apply tham số cấu hình mới: tăng version cho lệnh mới, KHÔNG bao giờ tự bật bot hay xóa STOP. */
+export function applyBotPatch(
+  patch: Partial<BotConfig>,
+  baseVersion: number,
+  store: KvStore | null = defaultStore(),
+  now = Date.now()
+): BotConfig {
+  const stored = loadBotConfig(store);
+  const clean = sanitizeBotConfig({ ...stored, ...patch });
+  const keepEnabled = !isBotStopped(store) && baseVersion === stored.version && stored.enabled;
+  return commitConfig({ ...clean, enabled: keepEnabled, version: stored.version + 1, updatedAt: now }, store);
+}
+
+/** Wrapper tương thích ngược: STOP thắng tab cũ nhưng vẫn cho bật lại khi version đồng bộ. */
+export function saveBotConfig(c: BotConfig, store: KvStore | null = defaultStore()): BotConfig {
+  if (!c.enabled) return stopBot(store);
+  const stored = loadBotConfig(store);
+  const stopped = isBotStopped(store);
+  if (stopped && c.version < stored.version) return applyBotPatch(c, c.version, store);
+  if (!stored.enabled && c.version === stored.version) {
+    try { store?.removeItem(BOT_STOP_KEY); } catch { return stored; }
+    const clean = sanitizeBotConfig(c);
+    return commitConfig({ ...clean, enabled: true, version: stored.version + 1, updatedAt: Date.now() }, store);
+  }
+  return applyBotPatch(c, c.version, store);
+}
+
 export const botConfigHash = (c: BotConfig) =>
   [c.version, c.minScore, c.minRr, c.symbols.join(','), c.lot, c.softTpUsd, c.softSlUsd, c.cooldownMin, c.blockNewsHigh, c.blockFomo].join('|');
+
+export const m15BarTime = (tsMs: number) => Math.floor(tsMs / M15_MS) * M15_MS;
+export const canonicalSignalId = (symbol: BotSymbol, barTime: number) => `sig-${symbol}-${barTime}`;
 export const idempotencyKey = (mode: string, symbol: string, barTs: number, side: string) =>
   `${mode}:${symbol}:M15:${barTs}:${side}`;
