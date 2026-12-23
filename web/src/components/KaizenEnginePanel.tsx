@@ -130,6 +130,22 @@ export const KaizenEnginePanel: React.FC<Props> = ({ journal, kaizen }) => {
     setKnowledge(next.map((k) => (k.effect ? k : { ...k, effect: 'research' as const })));
   };
 
+  // Tự duyệt theo điều kiện (anh chốt 23/12/2026): mẫu >=30 và mức cao/trung-binh
+  // thì tự đưa vào kho kiến thức dạng NGHIÊN CỨU (không tự CHẶN tín hiệu);
+  // chưa đủ mẫu thì tự chuyển THEO DÕI, anh không phải nhớ bấm.
+  const eligible = (f: KaizenFinding) => f.sampleSize >= 30 && (f.severity === 'cao' || f.severity === 'trung-binh');
+  useEffect(() => {
+    const todo = findings.filter((f) => f.status === 'moi');
+    if (!todo.length) return;
+    (async () => {
+      for (const f of todo) {
+        if (eligible(f)) await promote(f);
+        else await setStatus(f.id, 'dang-theo-doi');
+      }
+    })().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [findings.length]);
+
   const activeFindings = findings.filter((f) => f.status === 'moi' || f.status === 'dang-theo-doi');
 
   return (
@@ -163,6 +179,9 @@ export const KaizenEnginePanel: React.FC<Props> = ({ journal, kaizen }) => {
                 <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${SEV_STYLE[f.severity]}`}>{f.severity.toUpperCase()}</span>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border border-slate-500/30 text-slate-400">{STATUS_LABEL[f.status]}</span>
                 <span className="text-xs font-bold text-slate-200">{f.title}</span>
+                <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${eligible(f) ? 'text-emerald-300 border-emerald-500/40' : 'text-amber-300 border-amber-500/40'}`}>
+                  {eligible(f) ? `ĐỦ ĐK TỰ DUYỆT · mẫu ${f.sampleSize}` : `CHƯA ĐỦ ĐK · mẫu ${f.sampleSize}/30 · tự theo dõi`}
+                </span>
               </div>
               <div className="text-[11px] text-slate-400">📊 {f.evidence}</div>
               <div className="text-[11px] text-slate-500">💡 Giả thuyết: {f.hypothesis}</div>
