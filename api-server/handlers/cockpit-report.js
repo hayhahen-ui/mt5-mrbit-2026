@@ -14,7 +14,7 @@ export function mapSymbol(p, now) {
   if (!Number.isFinite(p.atrProxy) || p.atrProxy <= 0) return null;
   if (p.barTime !== Math.floor(now / M15_MS) * M15_MS) return null; // hết hạn nến M15
   // MR2 chưa có scoreBreakdown/session/rsi14 đáng tin cậy: fail-closed.
-  if (!p.scoreComponents || !p.session || !Number.isFinite(p.rsi14)) return null;
+  if (!p.report?.scoreComponents || !p.report.session || !Number.isFinite(p.report.rsi14)) return null;
   return {
     symbol: p.symbol,
     timeframe: 'M15',
@@ -22,9 +22,9 @@ export function mapSymbol(p, now) {
     currentPrice: p.price,
     atr: p.atrProxy,
     entry: p.entry, sl: p.sl, tp1: p.tp1, tp2: p.tp2,
-    scoreComponents: p.scoreComponents,
-    session: p.session,
-    rsi14: p.rsi14,
+    scoreComponents: p.report.scoreComponents,
+    session: p.report.session,
+    rsi14: p.report.rsi14,
     fomo: p.fomo,
     newsBlocked: p.newsHigh,
     updatedAt: new Date(p.quoteAt).toISOString(),

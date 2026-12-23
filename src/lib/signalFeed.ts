@@ -9,7 +9,7 @@ export type Metal = typeof METALS[number];
 export type Sample = {
   quote: Quote;
   signal: Signal | null;
-  raw: Pick<RawFeatureInputs, 'ema20' | 'roc10' | 'historyReady'>;
+  raw: Pick<RawFeatureInputs, 'ema20' | 'roc10' | 'historyReady' | 'rsi14' | 'session'>;
 };
 export type Samples = Partial<Record<Metal, Sample>>;
 export type Config = { writeKey: string; costs: Record<Metal, number | null> };
@@ -23,8 +23,9 @@ const barOf = (now: number) => Math.floor(now / M15_MS) * M15_MS;
 function inBand(symbol: Metal, n: number) {
   return Number.isFinite(n) && (symbol === 'XAUUSD' ? n >= 500 && n <= 20_000 : n >= 5 && n <= 300);
 }
+export type Report = { v: 1; scoreComponents: { ema20: number; roc10: number; session: number }; session: string; rsi14: number };
 type Plan = {
-  symbol: Metal; barTime: number; fee: number | null; ema20: number; roc10: number;
+  symbol: Metal; barTime: number; fee: number | null; ema20: number; roc10: number; report?: Report;
   signal: Pick<Signal, 'symbol' | 'direction' | 'engine' | 'baseScore' | 'macroAdj' |
     'entryPrice' | 'stopLoss' | 'tp1' | 'tp2' | 'tp3' | 'atrAtEntry'>;
 };
@@ -32,7 +33,10 @@ const planKey = (symbol: Metal) => 'mrbit-signal-plan-v2-' + symbol;
 
 function freezePlan(symbol: Metal, barTime: number, sample: Sample, fee: number | null): Plan {
   const { direction, engine, baseScore, macroAdj, entryPrice, stopLoss, tp1, tp2, tp3, atrAtEntry } = sample.signal!;
-  return { symbol, barTime, fee, ema20: sample.raw.ema20, roc10: sample.raw.roc10,
+  const f = (id: string) => sample.signal!.scoreBreakdown?.find(x => x.id === id)?.points ?? 0;
+  const report: Report = { v: 1, scoreComponents: { ema20: f('xu_huong'), roc10: f('dong_luong'), session: f('phien') },
+    session: sample.raw.session, rsi14: sample.raw.rsi14 };
+  return { symbol, barTime, fee, ema20: sample.raw.ema20, roc10: sample.raw.roc10, report,
     signal: { symbol, direction, engine, baseScore, macroAdj, entryPrice, stopLoss, tp1, tp2, tp3, atrAtEntry } };
 }
 
@@ -117,6 +121,7 @@ export function buildObservation(symbol: Metal, sample: Sample | undefined,
   return {
     ...observed, newsHigh: !!live.isHeadsUp, direction: s.direction, atrProxy: atr, entry, sl, tp1, tp2, tp3,
     status: blockedReasons.length ? 'BLOCKED' : 'ACTIVE', rrPlanned: gate.rrTp1,
+    ...(plan?.report ? { report: plan.report } : {}),
     rrLive: gate.valid ? gate.rr : null, rrNet, fomo: gate.fomo, blockedReasons,
   };
 }
@@ -161,11 +166,12 @@ export function createPublisher(send = post, clock = Date.now, config = feedConf
       } catch { /* cache unavailable, still enforce the in-memory lock */ }
     }
     const sample = latest[symbol];
-    const fresh = buildObservation(symbol, sample, settings.costs[symbol], now, c.plan);
+    let fresh = buildObservation(symbol, sample, settings.costs[symbol], now, c.plan);
     if (!c.plan && sample && (fresh.status === 'ACTIVE' || fresh.status === 'BLOCKED')) {
       // Lock before I/O, including a lost ACK. NO_DATA never releases a lock.
       c.plan = freezePlan(symbol, barTime, sample, settings.costs[symbol]);
       try { storage?.setItem(planKey(symbol), JSON.stringify(c.plan)); } catch { /* RAM + SQL */ }
+      fresh = buildObservation(symbol, sample, settings.costs[symbol], now, c.plan);
     }
     const material = materialKey(fresh);
     if (!c.pending && c.ack?.material === material && now - c.ack.row.generatedAt < HEARTBEAT) return;
