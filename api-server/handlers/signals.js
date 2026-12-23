@@ -12,7 +12,7 @@ const inBand = (sym, n) => Number.isFinite(n) &&
 const FIELDS = new Set((
   'schemaVersion barTime newsHigh symbol timeframe basis cadenceSec marketClosed generatedAt expiresAt feeBasis feeUsdPerOz ' +
   'signalId revision status direction engine quoteSource quoteAt price baseScore macroAdj finalScore ema20 roc10 ' +
-  'atrProxy entry sl tp1 tp2 tp3 rrPlanned rrLive rrNet fomo blockedReasons'
+  'atrProxy entry sl tp1 tp2 tp3 rrPlanned rrLive rrNet fomo blockedReasons report'
 ).split(' '));
 const PLAN = ['atrProxy', 'entry', 'sl', 'tp1', 'tp2', 'tp3', 'rrPlanned', 'rrLive', 'rrNet'];
 const QUOTE = ['price', 'ema20', 'roc10', 'baseScore', 'macroAdj', 'finalScore', 'engine', 'quoteAt', 'quoteSource'];
@@ -25,7 +25,7 @@ const secret = s => typeof s === 'string' && /^[A-Za-z0-9._~-]{32,256}$/.test(s)
 // Strict allowlist: no free text, credentials, lot, account data or commands.
 export function validSignal(p) {
   if (!p || typeof p !== 'object' || Array.isArray(p)
-      || Object.keys(p).length !== FIELDS.size || !Object.keys(p).every(k => FIELDS.has(k))
+      || Object.keys(p).length < FIELDS.size - 1 || Object.keys(p).length > FIELDS.size || !Object.keys(p).every(k => FIELDS.has(k))
       || !SYMBOLS.includes(p.symbol) || p.schemaVersion !== 2 || p.timeframe !== 'M15'
       || p.basis !== 'tick-poll' || p.cadenceSec !== 20 || p.feeBasis !== 'EXNESS_RT_USD_OZ'
       || (p.feeUsdPerOz !== null && !(Number.isFinite(p.feeUsdPerOz) && p.feeUsdPerOz >= 0))
@@ -35,6 +35,18 @@ export function validSignal(p) {
       || p.signalId !== 'sig-' + p.symbol + '-' + p.barTime || typeof p.newsHigh !== 'boolean'
       || !Number.isSafeInteger(p.revision) || p.revision <= 0 || p.revision > p.generatedAt + 5000
       || !Array.isArray(p.blockedReasons)) return false;
+  if (p.report !== undefined) {
+    const r = p.report, c = r?.scoreComponents;
+    if (!r || typeof r !== 'object' || Object.keys(r).length !== 4 || r.v !== 1
+        || !c || Object.keys(c).length !== 3
+        || !Number.isInteger(c.ema20) || c.ema20 < 0 || c.ema20 > 20
+        || !Number.isInteger(c.roc10) || c.roc10 < 0 || c.roc10 > 20
+        || !Number.isInteger(c.session) || c.session < 0 || c.session > 5
+        || typeof r.session !== 'string' || !r.session || r.session.length > 40
+        || !Number.isFinite(r.rsi14) || r.rsi14 < 0 || r.rsi14 > 100
+        || p.baseScore === null || Math.round((c.ema20 + c.roc10 + c.session) / 45 * 100) !== p.baseScore)
+      return false;
+  }
   const missing = p.status === 'CLOSED' || p.status === 'NO_DATA';
   const reasons = p.blockedReasons;
   if (missing || p.status === 'FLAT') {
