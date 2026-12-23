@@ -140,6 +140,23 @@ export function feeRoundTripUsd(symbol: string, lot: number, preset: FeePreset =
   return Number((spread + commission).toFixed(2));
 }
 
+/**
+ * Chi phí khứ hồi quy đổi ra đơn vị khoảng giá của mã (độc lập lot, fail-closed: mã lạ trả NaN).
+ * Dùng trực tiếp cho cổng RR net theo FEE_MODELS.standard (spread + commission quy đổi).
+ */
+export function feePriceDistance(symbol: string, preset: FeePreset = 'standard', price?: number): number {
+  const m = FEE_MODELS[preset];
+  if (!m) return Number.NaN;
+  if (symbol === 'XAUUSD') return m.xauSpreadUsdPerOz + m.commissionPerLotRt / 100;
+  if (symbol === 'XAGUSD') return m.xagSpreadUsdPerOz;
+  if (isForexSymbol(symbol)) {
+    const pip = pipSizeOf(symbol);
+    const commPips = m.commissionPerLotRt > 0 ? m.commissionPerLotRt / usdPerPipPerLot(symbol, price) : 0;
+    return (m.forexSpreadPips + commPips) * pip;
+  }
+  return Number.NaN;
+}
+
 /** Swap qua đêm, USD (âm = trả). Chỉ XAUUSD có hằng số; mã khác 0 (chưa đo). */
 export function swapUsd(
   symbol: string, direction: 'BUY' | 'SELL', lot: number, nights: number,

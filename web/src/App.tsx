@@ -44,6 +44,17 @@ import { findLatestKaizenFor, linkKaizenOutcome, clearKaizen, loadKaizen } from 
 import { resetAllLocalData, markResetTime, getResetMark } from './lib/reset';
 import { loadStartBalance, saveStartBalance, realizedPnlNetUsd } from './lib/account';
 import { loadPositions, savePositions, DEFAULT_AUTO_CLOSE, POSITIONS_KEY, positionMargin } from './lib/positions';
+import { loadKnowledge } from './lib/knowledge';
+import { gateSignal } from './lib/signalGate';
+import type { BotSymbol } from './lib/botConfig';
+import {
+  loadPaperState,
+  signalFinalScore,
+  startPaperBotExecutor,
+  type BotPaperState,
+  type PaperExecutorHandle,
+  type PaperTickFeed,
+} from './lib/paperBot';
 
 /** Mặc định tự động đóng cho lệnh mới — lưu localStorage */
 const AUTO_DEFAULT_KEY = 'nexuspilot-autoclose-default-v1';
@@ -180,7 +191,66 @@ const Cockpit: React.FC = () => {
   const liveBalance = Number((startBalance + realizedPnl).toFixed(2));
   const liveEquity = Number((liveBalance + floatingPnl).toFixed(2));
   // Dữ liệu thị trường THẬT (hook tự poll + engine đánh giá tín hiệu)
-  const { assets, signals, snapshots, news, newsSource, lastUpdated, shadow, feedStatus } = useMarketData(liveEquity, account.riskPct);
+  const { assets, signals, snapshots, news, newsSource, lastUpdated, shadow, feedStatus, feedSamples } = useMarketData(liveEquity, account.riskPct);
+
+  // Wave 3 Bot Paper: một executor duy nhất trên sổ paper riêng (mrbit-bot-paper-v1), tách biệt sổ 1-Click
+  const [paperState, setPaperState] = useState<BotPaperState>(() => loadPaperState());
+  const [paperLeader, setPaperLeader] = useState(false);
+  const paperFeedsRef = useRef<Partial<Record<BotSymbol, PaperTickFeed>>>({});
+  const paperExecRef = useRef<PaperExecutorHandle | null>(null);
+  const nextPaperFeeds: Partial<Record<BotSymbol, PaperTickFeed>> = {};
+  const activeKnowledge = loadKnowledge();
+  for (const sym of ['XAUUSD', 'XAGUSD'] as const) {
+    const asset = assets.find((a) => a.symbol === sym);
+    const sig = signals[sym] ?? null;
+    const quote =
+      feedSamples?.[sym]?.quote ??
+      (asset && asset.dataSource === 'LIVE' && asset.updatedAt
+        ? { symbol: sym, price: asset.price, source: asset.dataSource, updatedAt: asset.updatedAt }
+        : undefined);
+    const newsBlocked = checkNewsFilter(sym, news).blocked;
+    const finalScore = signalFinalScore(sig);
+    const knowledgeBlocked =
+      sig && (sig.direction === 'BUY' || sig.direction === 'SELL')
+        ? gateSignal(
+            {
+              symbol: sym,
+              direction: sig.direction,
+              verdict: sig.verdict,
+              score: finalScore ?? undefined,
+              session: snapshots[sym]?.session,
+              newsHigh: newsBlocked,
+            },
+            activeKnowledge
+          ).blocked
+        : false;
+    nextPaperFeeds[sym] = {
+      quote,
+      warmupReady: asset?.warmup === '20/20',
+      newsBlocked,
+      knowledgeBlocked,
+      signal: sig,
+    };
+  }
+  paperFeedsRef.current = nextPaperFeeds;
+  useEffect(() => {
+    const exec = startPaperBotExecutor({
+      getFeeds: () => paperFeedsRef.current,
+      onChange: (st, leader) => {
+        setPaperState(st);
+        setPaperLeader(leader);
+      },
+    });
+    paperExecRef.current = exec;
+    return () => {
+      paperExecRef.current = null;
+      exec.stop();
+    };
+  }, []);
+  useEffect(() => {
+    paperExecRef.current?.tick();
+  }, [assets, signals, news, lastUpdated]);
+
   const [selectedAsset, setSelectedAsset] = useState<Asset>(assets[0]);
   const marketContext: MarketContextState = {
     ...INITIAL_MARKET_CONTEXT, candleRemainingSec: countdown?.remainingSec ?? 0,
@@ -801,7 +871,20 @@ const Cockpit: React.FC = () => {
                 />
               )}
               {activeTab === 'FLOW' && <DataFlowTab />}
-              {activeTab === 'LOG' && <LogTab journal={journal} positions={positions} onClearJournal={handleClearJournal} onClearKaizen={() => { clearKaizen(); showToast('Đã xóa nhật ký Kaizen.'); }} onResetAll={handleResetAll} resetMark={resetMark} />}
+              {activeTab === 'LOG' && (
+                <LogTab
+                  journal={journal}
+                  positions={positions}
+                  onClearJournal={handleClearJournal}
+                  onClearKaizen={() => { clearKaizen(); showToast('Đã xóa nhật ký Kaizen.'); }}
+                  onResetAll={handleResetAll}
+                  resetMark={resetMark}
+                  paperState={paperState}
+                  paperLeader={paperLeader}
+                  paperFeeds={paperFeedsRef.current}
+                  onPaperEmergencyStop={() => paperExecRef.current?.emergencyStop()}
+                />
+              )}
               {activeTab === 'HELP' && <HelpTab />}
             </div>
           )}

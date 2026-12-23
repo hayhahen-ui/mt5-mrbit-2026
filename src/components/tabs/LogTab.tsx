@@ -13,6 +13,8 @@ import { SharedPanel } from '../SharedPanel';
 import { BotPanel } from '../BotPanel';
 import { BenchmarkPanel } from '../BenchmarkPanel';
 import { KaizenEnginePanel } from '../KaizenEnginePanel';
+import type { BotConfig, BotSymbol } from '../../lib/botConfig';
+import type { BotPaperState, PaperTickFeed } from '../../lib/paperBot';
 
 interface LogTabProps {
   journal: JournalEntry[];
@@ -21,6 +23,10 @@ interface LogTabProps {
   onClearKaizen: () => void;
   onResetAll: () => void;
   resetMark: number | null;
+  paperState?: BotPaperState;
+  paperLeader?: boolean;
+  paperFeeds?: Partial<Record<BotSymbol, PaperTickFeed>>;
+  onPaperEmergencyStop?: () => BotConfig | undefined;
 }
 
 type RangeKey = '7D' | '30D' | 'ALL';
@@ -133,7 +139,10 @@ function MarkVerification() {
 }
 
 
-export const LogTab: React.FC<LogTabProps> = ({ journal, positions = [], onClearJournal, onClearKaizen, onResetAll, resetMark }) => {
+export const LogTab: React.FC<LogTabProps> = ({
+  journal, positions = [], onClearJournal, onClearKaizen, onResetAll, resetMark,
+  paperState, paperLeader, paperFeeds, onPaperEmergencyStop,
+}) => {
   const [range, setRange] = useState<RangeKey>('ALL');
   const [page, setPage] = useState(0);
   const [showShared, setShowShared] = useState(false);
@@ -246,7 +255,14 @@ ${rows}
 
   return (
     <div className="space-y-4">
-      <BotPanel openPositions={positions.length} todayPnlUsd={realizedPnlNetUsdClean(journal.filter((j) => new Date(j.closeTime).toDateString() === new Date().toDateString())).total} />
+      <BotPanel
+        openPositions={positions.length}
+        todayPnlUsd={realizedPnlNetUsdClean(journal.filter((j) => new Date(j.closeTime).toDateString() === new Date().toDateString())).total}
+        paperState={paperState}
+        paperLeader={paperLeader}
+        paperFeeds={paperFeeds}
+        onEmergencyStop={onPaperEmergencyStop}
+      />
       <MarkVerification />
       <button onClick={() => setShowShared(!showShared)} className="text-[11px] font-mono text-sky-300 border border-[#1e2b48] rounded-lg px-3 py-1.5">
         {showShared ? 'Ẩn' : 'Hiện'} journal chia sẻ đa thiết bị

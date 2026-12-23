@@ -34,9 +34,14 @@ const planKey = (symbol: Metal) => 'mrbit-signal-plan-v2-' + symbol;
 function freezePlan(symbol: Metal, barTime: number, sample: Sample, fee: number | null): Plan {
   const { direction, engine, baseScore, macroAdj, entryPrice, stopLoss, tp1, tp2, tp3, atrAtEntry } = sample.signal!;
   const f = (id: string) => sample.signal!.scoreBreakdown?.find(x => x.id === id)?.points ?? 0;
-  const report: Report = { v: 1, scoreComponents: { ema20: f('xu_huong'), roc10: f('dong_luong'), session: f('phien') },
-    session: sample.raw.session, rsi14: sample.raw.rsi14 };
-  return { symbol, barTime, fee, ema20: sample.raw.ema20, roc10: sample.raw.roc10, report,
+  const scoreComponents = { ema20: f('xu_huong'), roc10: f('dong_luong'), session: f('phien') };
+  const hasReport = typeof sample.raw.session === 'string' && sample.raw.session.length > 0 && sample.raw.session.length <= 40
+    && Number.isFinite(sample.raw.rsi14) && sample.raw.rsi14 >= 0 && sample.raw.rsi14 <= 100
+    && baseScore != null && Math.round((scoreComponents.ema20 + scoreComponents.roc10 + scoreComponents.session) / 45 * 100) === baseScore;
+  const report: Report | undefined = hasReport
+    ? { v: 1, scoreComponents, session: sample.raw.session, rsi14: sample.raw.rsi14 }
+    : undefined;
+  return { symbol, barTime, fee, ema20: sample.raw.ema20, roc10: sample.raw.roc10, ...(report ? { report } : {}),
     signal: { symbol, direction, engine, baseScore, macroAdj, entryPrice, stopLoss, tp1, tp2, tp3, atrAtEntry } };
 }
 
@@ -107,22 +112,25 @@ export function buildObservation(symbol: Metal, sample: Sample | undefined,
   if (!atr || !positive(atr) || !prices.every((n, i) => inBand(symbol, n) &&
       (!i || (n - prices[i - 1]) * sign > 0))) return empty;
   const gate = entryGate(s, q.price);
+  const risk = sign * (q.price - sl), reward = sign * (tp1 - q.price);
+  const plannedRisk = sign * (entry - sl), plannedReward = sign * (tp1 - entry);
+  const eps = 4 * Number.EPSILON * Math.max(Math.abs(q.price), Math.abs(tp1), Math.abs(sl));
+  const lowRrGross = !gate.valid || gate.rrGross < MIN_RR || plannedReward + eps < MIN_RR * plannedRisk || reward + eps < MIN_RR * risk;
   const blockedReasons: Reason[] = [];
   if (finalScore < 65) blockedReasons.push('SCORE_LOW');
   if (live.isHeadsUp) blockedReasons.push('NEWS_HIGH');
   if (gate.fomo) blockedReasons.push('FOMO');
   if (!gate.valid) blockedReasons.push('INVALID_PLAN');
-  else if (gate.rr < MIN_RR || gate.reasons.length > Number(gate.fomo)) blockedReasons.push('RR_LOW');
+  else if (lowRrGross) blockedReasons.push('RR_LOW');
   // Gold-API is a reference price. Charge the configured Exness round trip once,
   // in USD/oz. Never assume Vantage fees, an executable fill or zero cost.
-  const risk = sign * (q.price - sl), reward = sign * (tp1 - q.price);
   const rrNet = gate.valid && feeUsdPerOz !== null
     ? (reward - feeUsdPerOz) / (risk + feeUsdPerOz) : null;
   return {
     ...observed, newsHigh: !!live.isHeadsUp, direction: s.direction, atrProxy: atr, entry, sl, tp1, tp2, tp3,
-    status: blockedReasons.length ? 'BLOCKED' : 'ACTIVE', rrPlanned: gate.rrTp1,
+    status: blockedReasons.length ? 'BLOCKED' : 'ACTIVE', rrPlanned: gate.rrPlannedGross,
     ...(plan?.report ? { report: plan.report } : {}),
-    rrLive: gate.valid ? gate.rr : null, rrNet, fomo: gate.fomo, blockedReasons,
+    rrLive: gate.valid ? gate.rrGross : null, rrNet, fomo: gate.fomo, blockedReasons,
   };
 }
 export type Observation = ReturnType<typeof buildObservation> & { revision: number };
