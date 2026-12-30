@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultBotConfig, sanitizeBotConfig, armBot, stopBot, isBotStopped, loadBotConfig, failPaperStorage } from '../src/lib/botConfig.ts';
+import { defaultBotConfig, sanitizeBotConfig, armBot, stopBot, isBotStopped, loadBotConfig, failPaperStorage, BOT_KEY, BOT_STOP_KEY, paperStorageFailed } from '../src/lib/botConfig.ts';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { emptyPaperState, stepPaperBot, closePaperPositionManual, paperTradesCsv,
-  startPaperBotExecutor, BOT_PAPER_KEY } from '../src/lib/paperBot.ts';
+  startPaperBotExecutor, loadPaperState, savePaperState, BOT_PAPER_KEY, BOT_LEASE_KEY } from '../src/lib/paperBot.ts';
 import * as guard from '../src/lib/quoteGuard.ts';
 import { createPublisher } from '../src/lib/signalFeed.ts';
 
@@ -160,5 +160,164 @@ test('A failed STOP write still disarms the current executor', t => {
   stopBot(store);
   assert.ok(isBotStopped(store));
   assert.equal(loadBotConfig(store).enabled, false);
-  assert.equal(armBot(2, store).enabled, false); }); test('STOP tombstone survives reload after storage failure', t => { t.mock.method(console, 'error', () => {}); const values = new Map(); const mk = () => ({ getItem: k => values.get(k) ?? null, removeItem: k => values.delete(k), setItem: (k, v) => values.set(k, v) }); const s1 = mk(); assert.equal(armBot(1, s1).enabled, true); failPaperStorage(s1, 'quota'); const reloaded = mk(); assert.ok(isBotStopped(reloaded)); assert.equal(loadBotConfig(reloaded).enabled, false); }); //
+  assert.equal(armBot(2, store).enabled, false);
 });
+
+test('STOP tombstone survives reload after storage failure', t => {
+  t.mock.method(console, 'error', () => {});
+  const values = new Map();
+  const mk = () => ({ getItem: k => values.get(k) ?? null, removeItem: k => values.delete(k), setItem: (k, v) => values.set(k, v) });
+  const s1 = mk();
+  assert.equal(armBot(1, s1).enabled, true);
+  failPaperStorage(s1, 'quota');
+  const reloaded = mk();
+  assert.ok(isBotStopped(reloaded));
+  assert.equal(loadBotConfig(reloaded).enabled, false);
+});
+
+test('STOP/disabled survives reload when storage is 100% byte-quota full (including minimal BOT_KEY)', t => {
+  t.mock.method(console, 'error', () => {});
+  for (const minimalCfg of [false, true]) {
+    const backing = new Map<string, string>();
+    const byteSize = (m: Map<string, string>) => {
+      let total = 0;
+      for (const [k, v] of m) total += k.length + v.length;
+      return total;
+    };
+    let maxBytes = Infinity;
+    const mkQuotaStore = () => ({
+      getItem: (k: string) => backing.get(k) ?? null,
+      removeItem: (k: string) => { backing.delete(k); },
+      setItem: (k: string, v: string) => {
+        const next = new Map(backing);
+        next.set(k, String(v));
+        if (byteSize(next) > maxBytes) throw new Error('QuotaExceededError');
+        backing.set(k, String(v));
+      },
+    });
+
+    const s1 = mkQuotaStore();
+    if (minimalCfg) {
+      s1.setItem(BOT_KEY, '{"enabled":true,"mode":"PAPER"}');
+    } else {
+      assert.equal(armBot(1, s1).enabled, true);
+      s1.setItem(BOT_LEASE_KEY, JSON.stringify({ tabId: 'tab-1', expiresAt: now + 12_000 }));
+    }
+    const existingBook = JSON.stringify(emptyPaperState());
+    s1.setItem(BOT_PAPER_KEY, existingBook);
+    s1.setItem('filler', 'x'.repeat(256));
+    // Khóa trần đúng 100% dung lượng hiện tại (0 byte trống)
+    maxBytes = byteSize(backing);
+
+    const candidate = open();
+    assert.equal(candidate.open.length, 1);
+    const afterFail = savePaperState(candidate, s1);
+    assert.equal(afterFail.open.length, 0);
+    // Sổ cũ giữ nguyên tuyệt đối (loss-safe), không bị xóa hay ghi đè
+    assert.equal(backing.get(BOT_PAPER_KEY), existingBook);
+    assert.ok(byteSize(backing) <= maxBytes);
+
+    // Mô phỏng reload trang: KvStore mới hoàn toàn (ngoài WeakSet storageStops)
+    const reloaded = mkQuotaStore();
+    assert.equal(isBotStopped(reloaded), true);
+    assert.equal(loadBotConfig(reloaded).enabled, false);
+    assert.equal(armBot(1, reloaded).enabled, false);
+
+    const exec = startPaperBotExecutor({
+      store: reloaded, clock: () => now, getFeeds: () => feeds, useWebLocks: false,
+    });
+    try {
+      exec.tick();
+      assert.equal(loadPaperState(reloaded).open.length, 0);
+    } finally {
+      exec.stop();
+    }
+  }
+});
+
+test('Bot stays STOP/disabled after reload when both primary and tombstone setItem fail', t => {
+  t.mock.method(console, 'error', () => {});
+  for (const failLimit of [2, Infinity]) {
+    const backing = new Map<string, string>();
+    let failRemaining = 0;
+    const mkStore = () => ({
+      getItem: (k: string) => backing.get(k) ?? null,
+      removeItem: (k: string) => { backing.delete(k); },
+      setItem: (k: string, v: string) => {
+        if (failRemaining > 0) {
+          failRemaining--;
+          throw new Error('QuotaExceededError');
+        }
+        backing.set(k, String(v));
+      },
+    });
+
+    const s1 = mkStore();
+    assert.equal(armBot(1, s1).enabled, true);
+    assert.equal(loadBotConfig(s1).enabled, true);
+
+    // Cả lần setItem chính (BOT_PAPER_KEY) lẫn lần setItem tombstone (BOT_STOP_KEY) đều throw
+    failRemaining = failLimit;
+    savePaperState(open(), s1);
+    assert.equal(isBotStopped(s1), true);
+    assert.equal(loadBotConfig(s1).enabled, false);
+
+    // Sau reload (instance KvStore mới, mở khóa write hoặc giữ nguyên backing):
+    failRemaining = 0;
+    const reloaded = mkStore();
+    assert.equal(loadBotConfig(reloaded).enabled, false);
+    if (failLimit === 2) {
+      assert.equal(isBotStopped(reloaded), true);
+      assert.equal(reloaded.getItem(BOT_STOP_KEY), '1');
+    } else {
+      // Mọi setItem đều lỗi => BOT_KEY cũ đã bị removeItem xóa nên reload về disabled
+      assert.equal(reloaded.getItem(BOT_KEY), null);
+    }
+
+    const exec = startPaperBotExecutor({
+      store: reloaded, clock: () => now, getFeeds: () => feeds, useWebLocks: false,
+    });
+    try {
+      exec.tick();
+      assert.equal(loadPaperState(reloaded).open.length, 0);
+    } finally {
+      exec.stop();
+    }
+  }
+});
+
+test('Read failure or corrupt ledger in loadPaperState persists STOP/disabled across reload', t => {
+  t.mock.method(console, 'error', () => {});
+  for (const mode of ['corrupt-json', 'invalid-schema', 'throw-read'] as const) {
+    const backing = new Map<string, string>();
+    let throwPaperRead = false;
+    const mkStore = () => ({
+      getItem: (k: string) => {
+        if (throwPaperRead && k === BOT_PAPER_KEY) throw new Error('SecurityError');
+        return backing.get(k) ?? null;
+      },
+      removeItem: (k: string) => { backing.delete(k); },
+      setItem: (k: string, v: string) => { backing.set(k, String(v)); },
+    });
+
+    const s1 = mkStore();
+    assert.equal(armBot(1, s1).enabled, true);
+    if (mode === 'corrupt-json') backing.set(BOT_PAPER_KEY, '{corrupt');
+    else if (mode === 'invalid-schema') backing.set(BOT_PAPER_KEY, '{"v":1,"open":[{"bad":true}],"closed":[],"seenIds":[]}');
+    else throwPaperRead = true;
+
+    const loaded = loadPaperState(s1);
+    assert.deepEqual(loaded, emptyPaperState());
+    assert.equal(paperStorageFailed(s1), true);
+    assert.equal(isBotStopped(s1), true);
+    assert.equal(loadBotConfig(s1).enabled, false);
+    if (mode === 'corrupt-json') assert.equal(backing.get(BOT_PAPER_KEY), '{corrupt');
+
+    // Mô phỏng reload (kể cả khi lỗi I/O đọc tạm thời hết hẳn sau reload):
+    throwPaperRead = false;
+    const reloaded = mkStore();
+    assert.equal(isBotStopped(reloaded), true);
+    assert.equal(loadBotConfig(reloaded).enabled, false);
+  }
+});
+
