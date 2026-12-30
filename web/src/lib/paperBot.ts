@@ -9,6 +9,7 @@ import type { EngineId, Quote, Signal } from '../types';
 import { feeRoundTripUsd, livePnlUsd, swapUsd, usdCutFloor } from './account';
 import {
   BOT_CFG_EVENT,
+  BOT_KEY,
   BOT_STOP_KEY,
   BOT_SYMBOLS,
   botConfigHash,
@@ -17,6 +18,7 @@ import {
   isBotStopped,
   loadBotConfig,
   m15BarTime,
+  paperStorageFailed,
   stopBot,
   type BotConfig,
   type BotSymbol,
@@ -428,8 +430,71 @@ function readLedger(store: KvStore | null): BotPaperState | null {
   } catch { return null; }
 }
 
+/**
+ * Gia cố tombstone STOP bền qua reload khi storage lỗi đọc/ghi:
+ * (a) Storage đầy 100% byte-quota: thu hồi BOT_LEASE_KEY + xóa BOT_KEY cũ (~50–260+ bytes)
+ *     để nhường chỗ ghi BOT_STOP_KEY='1' (18 bytes), tuyệt đối không xóa/ghi đè BOT_PAPER_KEY (loss-safe).
+ * (b) Cả hai lần setItem (ghi chính + ghi tombstone) đều lỗi: xóa BOT_KEY cũ đảm bảo sau reload
+ *     loadBotConfig() về defaultBotConfig() (enabled:false), không bao giờ giữ enabled:true cũ.
+ * (c) Lỗi đọc ở loadPaperState (getItem throw hoặc JSON/schema hỏng): chốt tombstone ngay khi đọc.
+ */
+export function persistPaperStopTombstone(
+  store: KvStore | null,
+  event: string,
+  emit = !store || !paperStorageFailed(store)
+): void {
+  let nextVersion = 1;
+  if (store) {
+    try {
+      const raw = JSON.parse(store.getItem(BOT_KEY) || 'null');
+      const v = Number(raw?.version);
+      if (Number.isFinite(v) && v >= 1) nextVersion = Math.min(1e9, Math.trunc(v) + 1);
+    } catch { /* ignore unreadable/corrupt config */ }
+
+    const stopOnDisk = (): boolean => {
+      try { return store.getItem(BOT_STOP_KEY) === '1'; } catch { return false; }
+    };
+
+    try { store.setItem(BOT_STOP_KEY, '1'); } catch { /* quota / write error */ }
+    try { store.removeItem(BOT_LEASE_KEY); } catch { /* noop */ }
+    try { store.removeItem(BOT_KEY); } catch { /* noop */ }
+    if (!stopOnDisk()) {
+      try { store.setItem(BOT_STOP_KEY, '1'); } catch { /* all setItem blocked; BOT_KEY already removed */ }
+    }
+  }
+
+  if (emit) {
+    failPaperStorage(store, event);
+  }
+
+  if (store) {
+    let stopSaved = false;
+    try { stopSaved = store.getItem(BOT_STOP_KEY) === '1'; } catch { stopSaved = false; }
+    if (!stopSaved) {
+      try { store.removeItem(BOT_LEASE_KEY); } catch { /* noop */ }
+      try { store.removeItem(BOT_KEY); } catch { /* noop */ }
+      try { store.setItem(BOT_STOP_KEY, '1'); } catch { /* noop */ }
+      try { stopSaved = store.getItem(BOT_STOP_KEY) === '1'; } catch { stopSaved = false; }
+    }
+    if (stopSaved) {
+      try {
+        store.setItem(BOT_KEY, JSON.stringify({ enabled: false, mode: 'PAPER', version: nextVersion }));
+      } catch {
+        try { store.removeItem(BOT_KEY); } catch { /* noop */ }
+      }
+    } else {
+      try { store.removeItem(BOT_KEY); } catch { /* noop */ }
+    }
+  }
+}
+
 export function loadPaperState(store: KvStore | null = defaultStore()): BotPaperState {
-  return readLedger(store) ?? emptyPaperState();
+  const saved = readLedger(store);
+  if (!saved) {
+    if (store) persistPaperStopTombstone(store, 'LEDGER_READ_FAILED', !paperStorageFailed(store));
+    return emptyPaperState();
+  }
+  return saved;
 }
 
 export function savePaperState(next: BotPaperState, store: KvStore | null = defaultStore()): BotPaperState {
@@ -437,8 +502,8 @@ export function savePaperState(next: BotPaperState, store: KvStore | null = defa
     if (!store) throw new Error();
     store.setItem(BOT_PAPER_KEY, JSON.stringify(next));
   } catch {
-    failPaperStorage(store, 'LEDGER_WRITE_FAILED');
-    return loadPaperState(store);
+    persistPaperStopTombstone(store, 'LEDGER_WRITE_FAILED', true);
+    return readLedger(store) ?? emptyPaperState();
   }
   try { globalThis.dispatchEvent?.(new Event(BOT_PAPER_EVENT)); } catch { /* Node */ }
   return next;
@@ -528,7 +593,7 @@ export function startPaperBotExecutor(opts: {
     const saved = readLedger(store);
     ledgerReady = !!saved;
     if (!saved) {
-      failPaperStorage(store, 'LEDGER_READ_FAILED');
+      persistPaperStopTombstone(store, 'LEDGER_READ_FAILED', !store || !paperStorageFailed(store));
       return;
     }
     cachedState = saved;
@@ -590,8 +655,13 @@ export function startPaperBotExecutor(opts: {
 
   const emergencyStop = (): BotConfig => {
     const cfg = stopBot(store, clock());
+    let stopSaved = false;
+    try { stopSaved = !!store && store.getItem(BOT_STOP_KEY) === '1'; } catch { stopSaved = false; }
+    if (!stopSaved) {
+      persistPaperStopTombstone(store, 'STOP_WRITE_FAILED', !store || !paperStorageFailed(store));
+    }
     reloadFromStore();
-    if (!ledgerReady) return cfg;
+    if (!ledgerReady) return { ...cfg, enabled: false };
     const flagged = requestPaperStopFlatten(cachedState);
     if (flagged !== cachedState) {
       cachedState = savePaperState(flagged, store);
@@ -602,7 +672,7 @@ export function startPaperBotExecutor(opts: {
     } else {
       notify();
     }
-    return cfg;
+    return { ...cfg, enabled: false };
   };
 
   if (canWebLock) {
