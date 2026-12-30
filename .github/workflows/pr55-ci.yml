@@ -12,11 +12,29 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - name: src and web/src stay in sync for PR55 files
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      - name: Install root and web dependencies from lockfiles
         run: |
-          diff src/lib/botConfig.ts web/src/lib/botConfig.ts
-          diff src/App.tsx web/src/App.tsx
-      - name: Kaizen safety and signal-feed tests
-        run: node --experimental-strip-types --loader ./ts-resolve-loader.mjs --test tests/test-kaizen-safety.ts tests/test-signal-feed.ts
-      - run: npm run build
+          npm ci
+          npm --prefix web ci
+      - name: Verify src and web/src parity
+        run: diff -rq src web/src
+      - name: Typecheck root and web
+        run: |
+          ./node_modules/.bin/tsc -p tsconfig.json --noEmit
+          ./web/node_modules/.bin/tsc -p web/tsconfig.json --noEmit
+      - name: Run full test suite (including STOP reload and LIVE expiry tests)
+        run: |
+          for f in tests/test-*.ts; do
+            echo "=== $f ==="
+            node --loader ./ts-resolve-loader.mjs "$f"
+          done
+          node tests/test-bot-config-nt1.mjs
+          node tests/cockpit-report.test.mjs
+          python3 tests/test-phase-b.py
+      - name: Build root and web
+        run: |
+          npm run build
+          npm --prefix web run build
