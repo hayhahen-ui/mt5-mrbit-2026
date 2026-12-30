@@ -194,7 +194,7 @@ const Cockpit: React.FC = () => {
   // Dữ liệu thị trường THẬT (hook tự poll + engine đánh giá tín hiệu)
   const { assets: received, signals: observed, snapshots: rawSnapshots, news, newsSource, lastUpdated, shadow, feedStatus, feedSamples } = useMarketData(liveEquity, account.riskPct);
   // Expire the visible signal even if every subsequent poll fails.
-  const checkedAt = Date.now();
+  const checkedAt = nowMs; // nowMs ticks every second above, so signals expire even if polling fails.
   const expired = received.filter(a => quoteLabel(a, checkedAt) === 'STALE').map(a => a.symbol).join(',');
   const { assets, signals, snapshots } = React.useMemo(() => {
     if (!expired) return { assets: received, signals: observed, snapshots: rawSnapshots };
