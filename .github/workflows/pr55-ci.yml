@@ -1,0 +1,22 @@
+name: PR55 CI
+on:
+  pull_request:
+  push:
+    branches: [devin/1798615723-mt5-kaizen]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: src and web/src stay in sync for PR55 files
+        run: |
+          diff src/lib/botConfig.ts web/src/lib/botConfig.ts
+          diff src/App.tsx web/src/App.tsx
+      - name: Kaizen safety and signal-feed tests
+        run: node --experimental-strip-types --loader ./ts-resolve-loader.mjs --test tests/test-kaizen-safety.ts tests/test-signal-feed.ts
+      - run: npm run build
