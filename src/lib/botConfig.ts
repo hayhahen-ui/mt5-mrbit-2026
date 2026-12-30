@@ -16,6 +16,19 @@ export const BOT_CFG_EVENT = 'mrbit-bot-config-changed';
 export const M15_MS = 900_000;
 
 export type KvStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+// A quota failure must not leave this executor running against an older enabled config.
+const storageStops = new WeakSet<KvStore>();
+export const PAPER_STORAGE_ERROR = 'mrbit-paper-storage-error';
+
+export function failPaperStorage(store: KvStore | null, event: string) {
+  if (store) storageStops.add(store);
+  console.error({ mode: 'PAPER', event });
+  globalThis.dispatchEvent?.(new Event(PAPER_STORAGE_ERROR));
+}
+
+export function paperStorageFailed(store: KvStore | null = defaultStore()) {
+  return !store || storageStops.has(store);
+}
 const defaultStore = (): KvStore | null => {
   try { return globalThis.localStorage ?? null; } catch { return null; }
 };
@@ -31,7 +44,7 @@ const clamp = (n: number, lo: number, hi: number, fb: number) =>
 
 /** Kiểm tra chốt chặn khẩn cấp STOP (lỗi đọc storage => fail-closed coi như đang STOP). */
 export function isBotStopped(store: KvStore | null = defaultStore()): boolean {
-  try { return !store || store.getItem(BOT_STOP_KEY) === '1'; } catch { return true; }
+  try { return !store || storageStops.has(store) || store.getItem(BOT_STOP_KEY) === '1'; } catch { return true; }
 }
 
 export function sanitizeBotConfig(raw: Partial<BotConfig>): BotConfig {
@@ -39,7 +52,7 @@ export function sanitizeBotConfig(raw: Partial<BotConfig>): BotConfig {
     ? [...new Set(raw.symbols.filter((s): s is BotSymbol => s === 'XAUUSD' || s === 'XAGUSD'))]
     : (['XAUUSD', 'XAGUSD'] as BotSymbol[]);
   return {
-    enabled: raw.enabled === true,
+    enabled: raw.enabled === true && raw.mode === 'PAPER',
     mode: 'PAPER',
     minScore: Math.round(clamp(Number(raw.minScore), 65, 100, 65)),
     minRr: Number(clamp(Number(raw.minRr), 1.6, 10, 1.6).toFixed(2)),
@@ -65,8 +78,12 @@ export function loadBotConfig(store: KvStore | null = defaultStore()): BotConfig
 }
 
 function commitConfig(next: BotConfig, store: KvStore | null): BotConfig {
-  if (store) {
-    try { store.setItem(BOT_KEY, JSON.stringify(next)); } catch { /* quota */ }
+  if (!store) return { ...next, enabled: false };
+  try {
+    store.setItem(BOT_KEY, JSON.stringify(next));
+  } catch {
+    failPaperStorage(store, 'CONFIG_WRITE_FAILED');
+    return { ...next, enabled: false };
   }
   try { globalThis.dispatchEvent?.(new Event(BOT_CFG_EVENT)); } catch { /* Node */ }
   return next;
@@ -74,7 +91,7 @@ function commitConfig(next: BotConfig, store: KvStore | null): BotConfig {
 
 /** STOP thắng tuyệt đối: chốt BOT_STOP_KEY trước khi đọc JSON, chặn mọi tab cũ tự bật lại. */
 export function stopBot(store: KvStore | null = defaultStore(), now = Date.now()): BotConfig {
-  try { store?.setItem(BOT_STOP_KEY, '1'); } catch { /* quota */ }
+  try { store?.setItem(BOT_STOP_KEY, '1'); } catch { failPaperStorage(store, 'STOP_WRITE_FAILED'); }
   const stored = loadBotConfig(store);
   return commitConfig({ ...stored, enabled: false, version: stored.version + 1, updatedAt: now }, store);
 }
@@ -89,7 +106,7 @@ export function pauseBot(store: KvStore | null = defaultStore(), now = Date.now(
 export function armBot(expectedVersion: number, store: KvStore | null = defaultStore(), now = Date.now()): BotConfig {
   if (!store) return defaultBotConfig();
   const stored = loadBotConfig(store);
-  if (expectedVersion !== stored.version) return stored;
+  if (expectedVersion !== stored.version || paperStorageFailed(store)) return stored;
   try { store.removeItem(BOT_STOP_KEY); } catch { return stored; }
   return commitConfig({ ...stored, enabled: true, version: stored.version + 1, updatedAt: now }, store);
 }
@@ -103,13 +120,14 @@ export function applyBotPatch(
 ): BotConfig {
   const stored = loadBotConfig(store);
   const clean = sanitizeBotConfig({ ...stored, ...patch });
-  const keepEnabled = !isBotStopped(store) && baseVersion === stored.version && stored.enabled;
+  const keepEnabled = !isBotStopped(store) && baseVersion === stored.version && stored.enabled &&
+    (patch.mode === undefined || patch.mode === 'PAPER');
   return commitConfig({ ...clean, enabled: keepEnabled, version: stored.version + 1, updatedAt: now }, store);
 }
 
 /** Wrapper tương thích ngược: STOP thắng tab cũ nhưng vẫn cho bật lại khi version đồng bộ. */
 export function saveBotConfig(c: BotConfig, store: KvStore | null = defaultStore()): BotConfig {
-  if (!c.enabled) return stopBot(store);
+  if (!c.enabled || c.mode !== 'PAPER' || paperStorageFailed(store)) return stopBot(store);
   const stored = loadBotConfig(store);
   const stopped = isBotStopped(store);
   if (stopped && c.version < stored.version) return applyBotPatch(c, c.version, store);

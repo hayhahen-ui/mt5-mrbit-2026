@@ -1,6 +1,7 @@
 import React from 'react';
 import { TabType, Asset } from '../types';
 import { MARKET_NOTE } from '../lib/sessions';
+import { quoteLabel } from '../lib/quoteGuard';
 import { DollarSign, Volume2, VolumeX, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 
 interface HeaderProps {
@@ -32,6 +33,8 @@ export const Header: React.FC<HeaderProps> = ({
   isMinimized,
   toggleMinimize
 }) => {
+  const source = quoteLabel(selectedAsset, Date.now());
+  const live = marketOpen && source === 'LIVE';
   const tabs: { id: TabType; label: string; key: string }[] = [
     { id: 'FLIGHT', label: 'FLIGHT', key: 'F' },
     { id: 'CTX', label: 'CTX', key: 'X' },
@@ -74,9 +77,9 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Live Feed Status */}
-        <div role="status" title={MARKET_NOTE} className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border whitespace-nowrap shrink-0 ${marketOpen ? 'bg-emerald-950/60 border-emerald-800/40 text-emerald-400' : 'bg-amber-950/40 border-amber-800/60 text-amber-300'}`}>
-          <span className={`w-2 h-2 rounded-full ${marketOpen ? 'bg-emerald-400 radar-pulse' : 'bg-amber-400'}`} />
-          <span className="font-mono text-[11px] font-semibold">{marketOpen ? 'FEED LIVE' : 'FEED TẮT · ĐÓNG CỬA'}</span>
+        <div role="status" title={MARKET_NOTE} className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border whitespace-nowrap shrink-0 ${live ? 'bg-emerald-950/60 border-emerald-800/40 text-emerald-400' : 'bg-amber-950/40 border-amber-800/60 text-amber-300'}`}>
+          <span className={`w-2 h-2 rounded-full ${live ? 'bg-emerald-400 radar-pulse' : 'bg-amber-400'}`} />
+          <span className="font-mono text-[11px] font-semibold">{marketOpen ? 'FEED ' + source : 'FEED TẮT · ĐÓNG CỬA'}</span>
         </div>
       </div>
 

@@ -18,6 +18,18 @@ const CONFIRM_NEEDED = 3;
 /** Dung sai đồng thuận giữa các poll */
 const CONFIRM_TOL = 0.005;
 
+export const METAL_TTL_MS = 60_000;
+
+export function freshSourceTime(symbol: string, at: number | undefined, now: number): boolean {
+  const ttl = categoryOf(symbol) === 'Metals' ? METAL_TTL_MS : 15 * 60_000;
+  return at !== undefined && Number.isSafeInteger(at) && at > 0 && at <= now && now - at < ttl;
+}
+
+export function quoteLabel(asset: { symbol: string; updatedAt?: number; dataSource?: string }, now: number) {
+  if (asset.dataSource !== 'LIVE') return asset.dataSource ?? 'OFFLINE';
+  return freshSourceTime(asset.symbol, asset.updatedAt, now) ? 'LIVE' : 'STALE';
+}
+
 function categoryOf(symbol: string): string {
   if (symbol === 'XAUUSD' || symbol === 'XAGUSD') return 'Metals';
   return 'Forex';

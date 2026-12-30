@@ -23,6 +23,7 @@ import { ResearchTab } from './components/tabs/ResearchTab';
 import DataFlowTab from './components/tabs/DataFlowTab';
 import { getGroupId, getDeviceId, pushShared, lastPushedTs, markPushed } from './lib/groupSync';
 import { entryGate } from './lib/signalEngine';
+import { quoteLabel } from './lib/quoteGuard';
 import { sendTestTelegram } from './lib/signalRelay';
 import { retryPendingPositions, pushOpenedPositions, pushClosedPosition, pushUpdatedPosition, pushAccountState } from './lib/serverSync';
 import { entryPnlNetUsd, livePnlUsd, livePnlNetUsd, feeRoundTripUsd, usdCutFloor, pipSizeOf } from './lib/account';
@@ -191,7 +192,22 @@ const Cockpit: React.FC = () => {
   const liveBalance = Number((startBalance + realizedPnl).toFixed(2));
   const liveEquity = Number((liveBalance + floatingPnl).toFixed(2));
   // Dữ liệu thị trường THẬT (hook tự poll + engine đánh giá tín hiệu)
-  const { assets, signals, snapshots, news, newsSource, lastUpdated, shadow, feedStatus, feedSamples } = useMarketData(liveEquity, account.riskPct);
+  const { assets: received, signals: observed, snapshots: rawSnapshots, news, newsSource, lastUpdated, shadow, feedStatus, feedSamples } = useMarketData(liveEquity, account.riskPct);
+  // Expire the visible signal even if every subsequent poll fails.
+  const checkedAt = Date.now();
+  const expired = received.filter(a => quoteLabel(a, checkedAt) === 'STALE').map(a => a.symbol).join(',');
+  const { assets, signals, snapshots } = React.useMemo(() => {
+    if (!expired) return { assets: received, signals: observed, snapshots: rawSnapshots };
+    const stale = new Set(expired.split(','));
+    const signals = { ...observed };
+    const snapshots = { ...rawSnapshots };
+    for (const symbol of stale) {
+      delete signals[symbol];
+      delete snapshots[symbol];
+    }
+    const assets = received.map(a => stale.has(a.symbol) ? { ...a, signalDir: 'FLAT' as const } : a);
+    return { assets, signals, snapshots };
+  }, [received, observed, rawSnapshots, expired]);
 
   // Wave 3 Bot Paper: một executor duy nhất trên sổ paper riêng (mrbit-bot-paper-v1), tách biệt sổ 1-Click
   const [paperState, setPaperState] = useState<BotPaperState>(() => loadPaperState());
@@ -203,11 +219,7 @@ const Cockpit: React.FC = () => {
   for (const sym of ['XAUUSD', 'XAGUSD'] as const) {
     const asset = assets.find((a) => a.symbol === sym);
     const sig = signals[sym] ?? null;
-    const quote =
-      feedSamples?.[sym]?.quote ??
-      (asset && asset.dataSource === 'LIVE' && asset.updatedAt
-        ? { symbol: sym, price: asset.price, source: asset.dataSource, updatedAt: asset.updatedAt }
-        : undefined);
+    const quote = feedSamples?.[sym]?.quote;
     const newsBlocked = checkNewsFilter(sym, news).blocked;
     const finalScore = signalFinalScore(sig);
     const knowledgeBlocked =
@@ -374,7 +386,7 @@ const Cockpit: React.FC = () => {
   // Update selectedAsset price in sync
   useEffect(() => {
     const found = assets.find((a) => a.symbol === selectedAsset.symbol);
-    if (found && found.price !== selectedAsset.price) {
+    if (found && found !== selectedAsset) {
       setSelectedAsset(found);
     }
   }, [assets, selectedAsset.symbol]);
@@ -389,7 +401,7 @@ const Cockpit: React.FC = () => {
         // GIÁ MOCK/OFFLINE KHÔNG ĐƯỢC TÍNH P&L (bug 10/10: giá mock XAUUSD 2652.40
         // làm P&L/Equity ảo +$462.96). Chỉ tính khi đã có quote live tươi (<15 phút),
         // nếu không thì đóng băng P&L cũ, không tính bằng giá mock.
-        const fresh = curAsset.dataSource !== 'OFFLINE' && !!curAsset.updatedAt && Date.now() - curAsset.updatedAt < 15 * 60_000;
+        const fresh = quoteLabel(curAsset, Date.now()) === 'LIVE';
         if (!fresh) return p;
         // P&L thả nổi NET (gross − phí khứ hồi, Wave 1) để Equity khớp Balance NET.
         // Công thức gross dùng chung livePnlUsd (bug 14/10: inline cũ đánh giá thấp XAUUSD 100 lần)
@@ -428,7 +440,7 @@ const Cockpit: React.FC = () => {
       return;
     }
     const asset = assets.find((a) => a.symbol === sig.symbol);
-    if (!asset?.updatedAt || asset.dataSource === 'OFFLINE' || Date.now() - asset.updatedAt > 15 * 60_000) {
+    if (!asset || quoteLabel(asset, Date.now()) !== 'LIVE') {
       showToast('Chưa có giá đủ mới để kiểm tra RR và FOMO.');
       return;
     }
@@ -440,7 +452,7 @@ const Cockpit: React.FC = () => {
     }
     const manual = gate.reasons.length > 0;
     if (manual && !window.confirm(`${gate.reasons.join(' · ')}. RR tại giá ${fill}: ${gate.rr.toFixed(2)}. Xác nhận mở MANUAL?`)) return;
-    if (manual && blockClosedMarket()) return;
+    if (manual && (blockClosedMarket() || quoteLabel(asset, Date.now()) !== 'LIVE')) return;
     // Chia 3 tầng nhưng mỗi tầng tối thiểu 0.01; nếu totalLot < 0.03 thì dồn hết vào TP1
     let lot1: number, lot2: number, lot3: number;
     if (totalLot < 0.03) {
@@ -540,9 +552,12 @@ const Cockpit: React.FC = () => {
     if (!pos) return;
     const asset = assets.find((a) => a.symbol === pos.symbol);
     const digits = asset?.digits;
-    // Giá thoát ưu tiên giá live truyền vào (auto-close tính tươi, không mutate state),
-    // fallback về pos.currentPrice cho các đường đóng tay.
-    const px = livePrice ?? pos.currentPrice;
+    if (closeMethod === 'tay' && (outcome === 'MANUAL' || outcome === 'TIME') &&
+        (!asset || quoteLabel(asset, Date.now()) !== 'LIVE' || marketClosed())) {
+      showToast('Chờ thị trường mở và giá LIVE mới để đóng theo thị giá.');
+      return;
+    }
+    const px = livePrice ?? asset?.price ?? pos.currentPrice;
     // Ăn-non/cắt-lỗ-sớm: closeNote chứa 'ăn-non'/'cắt-lỗ-sớm' → dùng giá hiện tại, KHÔNG dùng pos.tp/pos.sl
     const isEarly = closeNote && (closeNote.includes('ăn-non') || closeNote.includes('cắt-lỗ-sớm'));
     const exitPrice =
@@ -594,7 +609,6 @@ const Cockpit: React.FC = () => {
   // Engine BOT tự đóng lệnh: chạm TP/SL hoặc quá time-stop (chạy mỗi khi giá tick).
   // FIX F5 tự đóng lệnh: chỉ chạy khi giá là giá THẬT vừa poll (không phải giá mock
   // lúc mới tải trang, và không quá cũ khi mất mạng). Thà bỏ lỡ còn hơn đóng nhầm.
-  const PRICE_STALE_MS = 15 * 60 * 1000; // 15 phút (cover cả forex poll 10')
   useEffect(() => {
     const nowTs = Date.now();
     for (const p of positionsRef.current) {
@@ -602,8 +616,7 @@ const Cockpit: React.FC = () => {
       if (!ac || ac.mode !== 'AUTO') continue;
       const cur = assets.find((a) => a.symbol === p.symbol);
       if (!cur || cur.price <= 0) continue;
-      if (cur.dataSource === 'OFFLINE') continue; // chưa có giá thật sau khi tải trang
-      if (nowTs - (cur.updatedAt || 0) > PRICE_STALE_MS) continue; // giá quá cũ
+      if (quoteLabel(cur, nowTs) !== 'LIVE' || marketClosed(new Date(nowTs))) continue;
       const px = cur.price;
       // Tính P&L TƯƠI tại đây (p.pnl từ setPositions bất đồng bộ → stale, không kịp cắt ở ngưỡng $).
       // KHÔNG mutate p.currentPrice/p.pnl trực tiếp (anti-pattern React) — giá live được
