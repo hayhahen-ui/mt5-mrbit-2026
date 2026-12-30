@@ -16,12 +16,12 @@ export const BOT_CFG_EVENT = 'mrbit-bot-config-changed';
 export const M15_MS = 900_000;
 
 export type KvStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
-// A quota failure must not leave this executor running against an older enabled config.
+// A quota failure must not leave this executor running against an older enabled config, even after reload: persist a STOP tombstone + disabled config.
 const storageStops = new WeakSet<KvStore>();
 export const PAPER_STORAGE_ERROR = 'mrbit-paper-storage-error';
 
 export function failPaperStorage(store: KvStore | null, event: string) {
-  if (store) storageStops.add(store);
+  if (store) { storageStops.add(store); try { store.setItem(BOT_STOP_KEY, '1'); } catch { /* quota */ } try { store.setItem(BOT_KEY, '{"enabled":false,"mode":"PAPER","version":1}'); } catch { /* STOP tombstone above still applies after reload */ } }
   console.error({ mode: 'PAPER', event });
   globalThis.dispatchEvent?.(new Event(PAPER_STORAGE_ERROR));
 }
