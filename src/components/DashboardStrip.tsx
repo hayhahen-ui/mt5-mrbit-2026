@@ -4,6 +4,7 @@ import { Asset, Signal, JournalEntry } from '../types';
 import { getNeuralMode } from '../lib/neural/observer';
 import { countNeuralRecords } from '../lib/neural/repository';
 import { DataSourcesPanel } from './DataSourcesPanel';
+import { quoteLabel } from '../lib/quoteGuard';
 
 interface DashboardStripProps {
   marketOpen: boolean;
@@ -18,7 +19,8 @@ const QUALITY_RANK: Record<string, number> = { Q5: 5, Q4: 4, Q3: 3, Q2: 2, Q1: 1
 
 /** Dải dashboard tổng quan — cái nhìn 5 giây cho người dùng */
 export const DashboardStrip: React.FC<DashboardStripProps> = ({ marketOpen, assets, signals, journal, onGoRadar, onGoLog }) => {
-  const feedOk = assets.filter((a) => a.dataSource === 'LIVE' || a.dataSource === 'DAILY').length;
+  const now = Date.now();
+  const feedOk = assets.filter((a) => quoteLabel(a, now) === 'LIVE' || a.dataSource === 'DAILY').length;
   const activeSigs = Object.values(signals).filter((s) => s.direction !== 'FLAT');
   const best = activeSigs.sort((a, b) => (QUALITY_RANK[b.quality] || 0) - (QUALITY_RANK[a.quality] || 0))[0];
 

@@ -18,6 +18,115 @@ const CONFIRM_NEEDED = 3;
 /** Dung sai đồng thuận giữa các poll */
 const CONFIRM_TOL = 0.005;
 
+export const METAL_TTL_MS = 60_000;
+export const FOREX_TTL_MS = 15 * 60_000;
+
+export function quoteTtlMs(symbol: string): number {
+  return categoryOf(symbol) === 'Metals' ? METAL_TTL_MS : FOREX_TTL_MS;
+}
+
+export function freshSourceTime(symbol: string, at: number | undefined, now: number): boolean {
+  const ttl = quoteTtlMs(symbol);
+  return at !== undefined && Number.isSafeInteger(at) && at > 0 && at <= now && now - at < ttl;
+}
+
+export function quoteLabel(asset: { symbol: string; updatedAt?: number; dataSource?: string }, now: number) {
+  if (asset.dataSource !== 'LIVE') return asset.dataSource ?? 'OFFLINE';
+  return freshSourceTime(asset.symbol, asset.updatedAt, now) ? 'LIVE' : 'STALE';
+}
+
+export interface ExpirableQuoteLike {
+  symbol: string;
+  updatedAt?: number;
+  dataSource?: string;
+  source?: string;
+}
+
+export interface QuoteExpiryTimerOptions {
+  now?: () => number;
+  setTimer?: (cb: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
+  clearTimer?: (id: ReturnType<typeof setTimeout>) => void;
+}
+
+export function quoteExpiresAt(item: ExpirableQuoteLike | null | undefined, now: number): number | null {
+  if (!item || typeof item.symbol !== 'string') return null;
+  const src = item.dataSource ?? item.source;
+  if (src !== 'LIVE') return null;
+  if (!freshSourceTime(item.symbol, item.updatedAt, now)) return null;
+  return (item.updatedAt as number) + quoteTtlMs(item.symbol);
+}
+
+/**
+ * Đặt timer tự động hết hạn báo giá/tín hiệu LIVE đúng mốc TTL kể cả khi không có quote hay sự kiện mới.
+ * Tự động nối tiếp nhiều mốc hết hạn khác nhau và trả về hàm cleanup hủy timer an toàn, idempotent.
+ */
+export function scheduleQuoteExpiryTimer(
+  quotes: Iterable<ExpirableQuoteLike | null | undefined> | ExpirableQuoteLike | null | undefined,
+  onExpire: (expiredAtMs: number) => void,
+  opts: QuoteExpiryTimerOptions = {}
+): () => void {
+  const getNow = opts.now ?? (() => Date.now());
+  const setTimer = opts.setTimer ?? ((cb: () => void, ms: number) => globalThis.setTimeout(cb, ms));
+  const clearTimer = opts.clearTimer ?? ((id: ReturnType<typeof setTimeout>) => globalThis.clearTimeout(id));
+
+  const list: Array<ExpirableQuoteLike | null | undefined> =
+    quotes == null
+      ? []
+      : typeof (quotes as Iterable<ExpirableQuoteLike | null | undefined>)[Symbol.iterator] === 'function'
+        ? Array.from(quotes as Iterable<ExpirableQuoteLike | null | undefined>)
+        : [quotes as ExpirableQuoteLike];
+
+  const initialNow = getNow();
+  const deadlines = [
+    ...new Set(
+      list
+        .map((q) => quoteExpiresAt(q, initialNow))
+        .filter((at): at is number => at !== null && at > initialNow)
+    ),
+  ].sort((a, b) => a - b);
+
+  if (deadlines.length === 0) {
+    return () => {};
+  }
+
+  let disposed = false;
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+  let idx = 0;
+
+  const armNext = (minDelayMs = 0) => {
+    if (disposed || idx >= deadlines.length) return;
+    const target = deadlines[idx];
+    const delay = Math.max(minDelayMs, Math.ceil(target - getNow()));
+    timerId = setTimer(() => {
+      timerId = undefined;
+      if (disposed) return;
+      const currentNow = getNow();
+      if (currentNow < target) {
+        armNext(1);
+        return;
+      }
+      while (idx < deadlines.length && deadlines[idx] <= currentNow) {
+        idx += 1;
+      }
+      onExpire(currentNow);
+      if (!disposed && idx < deadlines.length) {
+        armNext(0);
+      }
+    }, delay);
+  };
+
+  armNext(0);
+
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    if (timerId !== undefined) {
+      clearTimer(timerId);
+      timerId = undefined;
+    }
+  };
+}
+
 function categoryOf(symbol: string): string {
   if (symbol === 'XAUUSD' || symbol === 'XAGUSD') return 'Metals';
   return 'Forex';

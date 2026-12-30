@@ -8,6 +8,7 @@ import { NeuralPanel } from '../NeuralPanel';
 import { AiAsk } from '../AiAsk';
 import { getOutlook, findSentiment, sentimentBias } from '../../lib/sentiment';
 import { heatmapSummary } from '../../lib/priceHistory';
+import { quoteLabel } from '../../lib/quoteGuard';
 
 interface FlightTabProps {
   signal: Signal | undefined;
@@ -43,7 +44,9 @@ export const FlightTab: React.FC<FlightTabProps> = ({
         <div className="text-3xl">🔍</div>
         <div className="text-lg font-bold text-slate-200">Đang quét tìm cơ hội cho #{asset.symbol}</div>
         <div className="text-sm max-w-md mx-auto text-slate-400">
-          {(asset.warmup || '0/20') !== '20/20'
+          {quoteLabel(asset, Date.now()) === 'STALE'
+            ? 'STALE · Giá nguồn đã quá hạn. Tạm dừng tín hiệu và chờ báo giá mới.'
+            : (asset.warmup || '0/20') !== '20/20'
             ? `Engine đang thu thập dữ liệu thật (${asset.warmup || '0/20'} mẫu từ ${asset.sourceName || 'nguồn giá'}). Tín hiệu sẽ xuất hiện khi đủ mẫu.`
             : 'Chưa có cấu trúc giá đạt chuẩn. Hệ thống tiếp tục theo dõi trên dữ liệu thật.'}
         </div>

@@ -70,9 +70,15 @@ def check(page):
         const r = db.transaction(n).objectStore(n).count();
         r.onsuccess = () => resolve(r.result);
       })));
+      const journal = await new Promise((resolve, reject) => {
+        const r = db.transaction('kv').objectStore('kv').get('forex-journal');
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+      });
       db.close();
-      return [JSON.parse(localStorage.getItem('nexuspilot-forex-journal-v1')).length,
-        ...counts, JSON.parse(localStorage.getItem('nexuspilot-account-v1')).startBalance];
+      if (!Array.isArray(journal) || localStorage.getItem('nexuspilot-forex-journal-v1') !== null)
+        throw new Error('Incomplete journal migration to IndexedDB');
+      return [journal.length, ...counts, JSON.parse(localStorage.getItem('nexuspilot-account-v1')).startBalance];
     }""")
 
 

@@ -139,7 +139,10 @@ Mỗi wave cập nhật [EVIDENCE.md](EVIDENCE.md) với commit, kết quả tes
 ## Bẫy đã trả giá — không lặp lại
 
 - Giá mock/OFFLINE không được tính P&L (bug 10/10: XAU mock 2652.40 → P&L ảo
-  +$462.96). Chỉ tính khi quote live tươi <15'.
+  +$462.96). Quote LIVE phải có giờ nguồn không ở tương lai, tuổi kim loại <60 giây,
+  forex <15 phút. DAILY để tham khảo. STOP paper chờ giá hợp lệ và thị trường mở.
+- [Đo Kaizen](docs/KAIZEN-PAPER.md) bằng CSV đóng lệnh và replay snapshot.
+  Phase B yêu cầu giờ vào gốc. HTTP 202 chưa xác nhận ghi MR2.
 - Công thức P&L XAUUSD inline từng đánh giá thấp 100 lần (bug 14/10, lệnh
   −$15.66 mới đóng) → luôn dùng `livePnlUsd`/`livePnlNetUsd` dùng chung.
 - PAT dán thiếu/sai loại → auto-sync chết lặng 45 ngày (27/10–11/12).

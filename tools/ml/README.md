@@ -1,6 +1,12 @@
 # tools/ml — Phase B: dataset + retrain NN từ journal thật (P2-kaizen 16/10/2026)
 
-## Hiện trạng dữ liệu (16/10/2026)
+## Dữ liệu và cách đo
+
+Xem [hướng dẫn Kaizen PAPER](../../docs/KAIZEN-PAPER.md) để chạy offline theo commit,
+xuất CSV và phân biệt nhãn R theo giá với kết quả net. Từ 30/12/2026 chỉ dùng
+`entryTs` gốc cho phiên vào lệnh. Các số cũ dưới đây dùng tiêu chí trước thay đổi.
+
+## Mốc lịch sử (16/10/2026)
 
 `build-dataset.py` đọc shared journal (nhánh `data`, 3 nhóm) → **86 mẫu hợp lệ < 100**
 → **cổng chặn, KHÔNG train** (đúng thiết kế Phase B). Win rate đo được: **39.5%**.

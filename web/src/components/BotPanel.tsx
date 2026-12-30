@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Bot, Download, OctagonX, Trash2 } from 'lucide-react';
 import { livePnlNetUsd } from '../lib/account';
+import { marketClosed } from '../lib/sessions';
 import {
   BOT_CFG_EVENT,
+  PAPER_STORAGE_ERROR,
+  paperStorageFailed,
   BOT_STOP_KEY,
   BOT_SYMBOLS,
   applyBotPatch,
@@ -19,10 +22,9 @@ import {
   BOT_PAPER_EVENT,
   BOT_PAPER_KEY,
   MAX_BOT_LEDGER,
-  QUOTE_TTL_MS,
   clearClosedPaperTrades,
   closePaperPositionManual,
-  inMetalBand,
+  freshPaperQuote,
   loadPaperState,
   paperTradesCsv,
   requestPaperStopFlatten,
@@ -52,6 +54,7 @@ export const BotPanel: React.FC<BotPanelProps> = ({
   const [stopped, setStopped] = useState<boolean>(() => isBotStopped());
   const [localPaper, setLocalPaper] = useState<BotPaperState>(() => loadPaperState());
   const [pPage, setPPage] = useState(0);
+  const [ledgerError, setLedgerError] = useState(() => paperStorageFailed());
 
   const paper = externalState ?? localPaper;
 
@@ -68,10 +71,16 @@ export const BotPanel: React.FC<BotPanelProps> = ({
         syncAll();
       }
     };
+    const onError = () => {
+      setLedgerError(true);
+      syncAll();
+    };
+    window.addEventListener(PAPER_STORAGE_ERROR, onError);
     window.addEventListener(BOT_CFG_EVENT, syncAll);
     window.addEventListener(BOT_PAPER_EVENT, syncAll);
     window.addEventListener('storage', onStorage);
     return () => {
+      window.removeEventListener(PAPER_STORAGE_ERROR, onError);
       window.removeEventListener(BOT_CFG_EVENT, syncAll);
       window.removeEventListener(BOT_PAPER_EVENT, syncAll);
       window.removeEventListener('storage', onStorage);
@@ -110,8 +119,7 @@ export const BotPanel: React.FC<BotPanelProps> = ({
     const cur = loadPaperState();
     const next = closePaperPositionManual(cur, signalId, q);
     if (next !== cur) {
-      savePaperState(next);
-      setLocalPaper(next);
+      setLocalPaper(savePaperState(next));
     }
   };
 
@@ -130,8 +138,7 @@ export const BotPanel: React.FC<BotPanelProps> = ({
     if (!window.confirm('Xóa lịch sử đã đóng của sổ Bot Paper riêng? (Giữ nguyên vị thế đang mở và khóa idempotency nến hiện hành). Hãy xuất CSV trước nếu cần lưu.')) return;
     const cur = loadPaperState();
     const next = clearClosedPaperTrades(cur);
-    savePaperState(next);
-    setLocalPaper(next);
+    setLocalPaper(savePaperState(next));
     setPPage(0);
   };
 
@@ -184,6 +191,7 @@ export const BotPanel: React.FC<BotPanelProps> = ({
         <div className="flex gap-2">
           <button
             onClick={handleToggleArm}
+            disabled={!cfg.enabled && (paper.pendingStopFlatten || ledgerError)}
             className="px-3 py-1.5 rounded-lg text-[11px] font-mono font-bold border border-emerald-500/60 text-emerald-300"
           >
             {cfg.enabled ? 'Ngừng mở mới' : 'Bật bot paper'}
@@ -197,6 +205,16 @@ export const BotPanel: React.FC<BotPanelProps> = ({
         </div>
       </div>
 
+      {ledgerError && <div role="alert" className="text-xs text-rose-300">
+        Lỗi lưu hoặc đọc sổ PAPER. Kiểm tra dung lượng, sao lưu và tải lại trước khi bật bot.
+      </div>}
+      {cfg.enabled && BOT_SYMBOLS.filter(sym => cfg.symbols.includes(sym)).map(sym => {
+        const q = paperFeeds?.[sym]?.quote;
+        if (freshPaperQuote(q, sym, now) && !marketClosed(new Date(now))) return null;
+        return <div role="status" key={sym} className="text-xs text-amber-300">
+          {sym} · {marketClosed(new Date(now)) ? 'Đóng cửa' : q ? 'STALE' : 'Chờ dữ liệu'} · Tạm dừng khớp paper
+        </div>;
+      })}
       {paper.pendingStopFlatten && (
         <div role="alert" className="text-[11px] font-mono text-amber-300 bg-amber-950/50 border border-amber-700/60 rounded-lg px-3 py-2">
           Đang chờ báo giá LIVE tươi (&lt;60s) để đóng phẳng vị thế paper sau lệnh STOP (không chốt bằng giá OFFLINE/cũ).
@@ -278,8 +296,7 @@ export const BotPanel: React.FC<BotPanelProps> = ({
               <tbody>
                 {paper.open.map((p) => {
                   const q = paperFeeds?.[p.symbol]?.quote;
-                  const fresh = !!q && q.source === 'LIVE' && inMetalBand(p.symbol, q.price) &&
-                    Number.isFinite(q.updatedAt) && now - q.updatedAt < QUOTE_TTL_MS;
+                  const fresh = !marketClosed(new Date(now)) && freshPaperQuote(q, p.symbol, now, p.openedAt);
                   const floatNet = fresh && q
                     ? livePnlNetUsd(p.symbol, p.direction, p.entryPrice, q.price, p.lot, 'standard')
                     : null;

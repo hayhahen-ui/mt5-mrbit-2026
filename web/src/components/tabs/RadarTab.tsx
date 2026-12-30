@@ -5,6 +5,7 @@ import { totalScore, maxScore } from '../../lib/scoring';
 import { useDirectionScores, RESEARCH_SYMBOLS } from '../../lib/research/useDirectionScores';
 import { directionBadge } from '../../lib/research/directionScore';
 import { entryGate } from '../../lib/signalEngine';
+import { quoteLabel } from '../../lib/quoteGuard';
 import { gateSignal, GateResult } from '../../lib/signalGate';
 import { KnowledgeEntry, loadKnowledge } from '../../lib/knowledge';
 import { fetchKnowledgeServer } from '../../lib/kaizenServer';
@@ -56,7 +57,7 @@ export const RadarTab: React.FC<RadarTabProps> = ({ assets, signals, snapshots, 
     return filtered;
   }, [assets, sortKey, catFilter]);
 
-  const signalCount = assets.filter((a) => a.signalDir !== 'FLAT').length;
+  const signalCount = assets.filter((a) => signals[a.symbol] && a.signalDir !== 'FLAT').length;
   const { scores: dirScores, fredLoaded } = useDirectionScores(signals);
 
   /** Cổng RADAR (Phase C): tải kho kiến thức 1 lần, chấm từng tín hiệu */
@@ -133,8 +134,9 @@ export const RadarTab: React.FC<RadarTabProps> = ({ assets, signals, snapshots, 
           {visible.map((asset) => {
             const isSelected = selectedAsset.symbol === asset.symbol;
             const isPositive = asset.change24h >= 0;
-            const hasSignal = asset.signalDir !== 'FLAT';
-            const src = SOURCE_META[asset.dataSource || 'OFFLINE'];
+            const hasSignal = !!signals[asset.symbol] && asset.signalDir !== 'FLAT';
+            const stale = quoteLabel(asset, Date.now()) === 'STALE';
+            const src = stale ? { label: 'STALE', cls: SOURCE_META.SIM.cls } : SOURCE_META[asset.dataSource || 'OFFLINE'];
             const warming = (asset.warmup || '0/20') !== '20/20';
             const sig = signals[asset.symbol];
             const isOpen = expanded === asset.symbol;
@@ -143,7 +145,7 @@ export const RadarTab: React.FC<RadarTabProps> = ({ assets, signals, snapshots, 
             const sc = sig ? totalScore(sig.scoreBreakdown) : 0;
             const scMax = sig ? maxScore(sig.scoreBreakdown) : 0;
             const entry = hasSignal && sig ? entryGate(sig, asset.price) : null;
-            const knowledgeGate = gateOf(asset, sig);
+            const knowledgeGate = hasSignal ? gateOf(asset, sig) : null;
             const gate = knowledgeGate && entry?.reasons.length
               ? { ...knowledgeGate, pass: false, blocked: true, reasons: [...knowledgeGate.reasons, ...entry.reasons] }
               : knowledgeGate;

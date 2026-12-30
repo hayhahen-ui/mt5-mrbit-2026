@@ -9,20 +9,24 @@ import type { EngineId, Quote, Signal } from '../types';
 import { feeRoundTripUsd, livePnlUsd, swapUsd, usdCutFloor } from './account';
 import {
   BOT_CFG_EVENT,
+  BOT_KEY,
   BOT_STOP_KEY,
   BOT_SYMBOLS,
   botConfigHash,
   canonicalSignalId,
+  failPaperStorage,
   isBotStopped,
   loadBotConfig,
   m15BarTime,
+  paperStorageFailed,
   stopBot,
   type BotConfig,
   type BotSymbol,
   type KvStore,
 } from './botConfig';
 import { calcRMultiple } from './journal';
-import { entryGate } from './signalEngine';
+import { currentSession, entryGate } from './signalEngine';
+import { freshSourceTime, METAL_TTL_MS } from './quoteGuard';
 import { marketClosed } from './sessions';
 
 export const BOT_PAPER_KEY = 'mrbit-bot-paper-v1';
@@ -31,8 +35,7 @@ export const BOT_PAPER_EVENT = 'mrbit-bot-paper-changed';
 export const BOT_LOCK_NAME = 'mrbit-paper-bot-executor-v1';
 export const MAX_SEEN_SIGNALS = 512;
 export const MAX_BOT_LEDGER = 2000;
-export const QUOTE_TTL_MS = 60_000;
-export const FUTURE_SKEW_MS = 5_000;
+export const QUOTE_TTL_MS = METAL_TTL_MS;
 export const LEASE_TTL_MS = 12_000;
 export const LEASE_RENEW_MS = 5_000;
 
@@ -55,12 +58,16 @@ export interface BotPaperPosition {
   softTpUsd: number;
   softSlUsd: number;
   riskUsd1R: number;
+  session?: string;
+  quoteAt?: number;
+  atrAtEntry?: number;
   feeUsdRt: number;
   scoreSnapshot: {
     baseScore: number;
     macroAdj: number;
     finalScore: number;
     engine: EngineId;
+    factors?: Record<string, number>;
   };
   rrSnapshot: {
     rrPlannedNet: number;
@@ -99,7 +106,7 @@ export interface PaperTickFeed {
   signal?: Pick<
     Signal,
     'symbol' | 'direction' | 'engine' | 'entryPrice' | 'stopLoss' | 'tp1' | 'atrAtEntry' | 'baseScore' | 'macroAdj' | 'isHeadsUp'
-  > | null;
+  > & Partial<Pick<Signal, 'scoreBreakdown'>> | null;
 }
 
 const defaultStore = (): KvStore | null => {
@@ -114,10 +121,24 @@ export function inMetalBand(symbol: BotSymbol, n: number): boolean {
   return Number.isFinite(n) && (symbol === 'XAUUSD' ? n >= 500 && n <= 20_000 : n >= 5 && n <= 300);
 }
 
+export function freshPaperQuote(q: PaperTickFeed['quote'], symbol: BotSymbol, now: number, since = 0):
+  q is NonNullable<PaperTickFeed['quote']> {
+  return !!q && q.symbol === symbol && q.source === 'LIVE' && inMetalBand(symbol, q.price) &&
+    freshSourceTime(symbol, q.updatedAt, now) && q.updatedAt >= since;
+}
+
+function validPaperConfig(cfg: BotConfig) {
+  return cfg.mode === 'PAPER' && Number.isFinite(cfg.minScore) && Number.isFinite(cfg.minRr) &&
+    Number.isFinite(cfg.lot) && cfg.lot >= 0.01 && cfg.lot <= 0.1 && Number(cfg.lot.toFixed(2)) === cfg.lot &&
+    [cfg.softSlUsd, cfg.softTpUsd, cfg.cooldownMin].every(n => Number.isFinite(n) && n >= 0);
+}
+
 /** Điểm chuẩn hóa 0..100 (fail-closed: thiếu baseScore trả null, tuyệt đối không dùng totalScore thô 0..45). */
 export function signalFinalScore(sig: Pick<Signal, 'baseScore' | 'macroAdj'> | null | undefined): number | null {
   if (!sig || typeof sig.baseScore !== 'number' || !Number.isFinite(sig.baseScore)) return null;
-  const adj = typeof sig.macroAdj === 'number' && Number.isFinite(sig.macroAdj) ? sig.macroAdj : 0;
+  if (sig.baseScore < 0 || sig.baseScore > 100) return null;
+  const adj = sig.macroAdj ?? 0;
+  if (!Number.isFinite(adj) || adj < -12 || adj > 8) return null;
   return Math.max(0, Math.min(100, Math.round(sig.baseScore + adj)));
 }
 
@@ -212,10 +233,12 @@ export function stepPaperBot(
   let { open, closed, seenIds, lastClosedAt, pendingStopFlatten } = state;
   let mutated = false;
 
-  if (!stopped && pendingStopFlatten) {
-    pendingStopFlatten = false;
+  if (stopped && open.length && !pendingStopFlatten) {
+    pendingStopFlatten = true;
     mutated = true;
   }
+  // A restart or re-arm cannot cancel a queued emergency exit.
+  const flatten = pendingStopFlatten;
 
   // Bước 1: Tự đóng / xả STOP vị thế đang mở (chỉ trên báo giá LIVE tươi < 60s, không dùng giá OFFLINE/cũ)
   if (open.length > 0) {
@@ -224,16 +247,7 @@ export function stepPaperBot(
     const nextLast = { ...lastClosedAt };
     for (const pos of open) {
       const q = feeds[pos.symbol]?.quote;
-      const fresh =
-        !!q &&
-        q.symbol === pos.symbol &&
-        q.source === 'LIVE' &&
-        inMetalBand(pos.symbol, q.price) &&
-        Number.isFinite(q.updatedAt) &&
-        q.updatedAt <= now + FUTURE_SKEW_MS &&
-        now - q.updatedAt < QUOTE_TTL_MS &&
-        q.updatedAt >= pos.openedAt;
-      if (!fresh || !q) {
+      if (!marketOpen || !freshPaperQuote(q, pos.symbol, now, pos.openedAt)) {
         keep.push(pos);
         continue;
       }
@@ -246,7 +260,7 @@ export function stepPaperBot(
       const hitTp = pos.direction === 'BUY' ? px >= pos.tp : px <= pos.tp;
 
       let decision: { outcome: BotPaperTrade['outcome']; reason: BotCloseReason; exit: number } | null = null;
-      if (stopped && pendingStopFlatten) {
+      if (flatten) {
         decision = { outcome: 'MANUAL', reason: 'BOT_STOP', exit: px };
       } else if (hitSl) {
         decision = { outcome: 'SL', reason: 'HARD_SL', exit: px }; // Khớp bi quan tại px khi nhảy gap qua SL
@@ -278,7 +292,8 @@ export function stepPaperBot(
   }
 
   // Bước 2: Chốt chặn cứng STOP / Tắt bot / Thị trường đóng / Kho đầy loss-safe
-  if (stopped || !cfg.enabled || !marketOpen || open.length + closed.length >= MAX_BOT_LEDGER) {
+  if (stopped || flatten || cfg.enabled !== true || !validPaperConfig(cfg) || !marketOpen ||
+      open.length + closed.length >= MAX_BOT_LEDGER) {
     return mutated ? { v: 1, open, closed, seenIds, lastClosedAt, pendingStopFlatten } : state;
   }
 
@@ -293,16 +308,7 @@ export function stepPaperBot(
     const feed = feeds[sym];
     const q = feed?.quote;
     const sig = feed?.signal;
-    if (!feed?.warmupReady || !q || !sig) continue;
-    if (
-      q.symbol !== sym ||
-      q.source !== 'LIVE' ||
-      !inMetalBand(sym, q.price) ||
-      !Number.isFinite(q.updatedAt) ||
-      q.updatedAt < barTime ||
-      q.updatedAt > now + FUTURE_SKEW_MS ||
-      now - q.updatedAt >= QUOTE_TTL_MS
-    ) continue;
+    if (!feed?.warmupReady || !sig || !freshPaperQuote(q, sym, now, barTime)) continue;
 
     const signalId = canonicalSignalId(sym, barTime);
     const alreadySeen = seenLookup
@@ -324,7 +330,7 @@ export function stepPaperBot(
     if (!gate.valid || gate.fomo || gate.reasons.length > 0) continue;
 
     const riskUsd1R = Math.abs(livePnlUsd(sym, sig.direction, q.price, sig.stopLoss, cfg.lot));
-    if (!(riskUsd1R > 0)) continue;
+    if (!Number.isFinite(riskUsd1R) || riskUsd1R <= 0) continue;
     const feeUsdRt = feeRoundTripUsd(sym, cfg.lot, 'standard');
 
     const pos: BotPaperPosition = {
@@ -338,6 +344,9 @@ export function stepPaperBot(
       sl: sig.stopLoss,
       tp: sig.tp1,
       openedAt: now,
+      session: currentSession(new Date(now)),
+      quoteAt: q.updatedAt,
+      atrAtEntry: sig.atrAtEntry,
       barTime,
       configVersion: cfg.version,
       configHash: botConfigHash(cfg),
@@ -350,6 +359,7 @@ export function stepPaperBot(
         macroAdj: sig.macroAdj ?? 0,
         finalScore,
         engine: sig.engine,
+        factors: Object.fromEntries((sig.scoreBreakdown ?? []).map(f => [f.id, f.points])),
       },
       rrSnapshot: {
         rrPlannedNet: Number(gate.rrTp1.toFixed(4)),
@@ -379,9 +389,7 @@ export function closePaperPositionManual(
   now = Date.now()
 ): BotPaperState {
   const pos = state.open.find((p) => p.signalId === signalId);
-  if (!pos || !quote || quote.symbol !== pos.symbol || quote.source !== 'LIVE') return state;
-  if (!inMetalBand(pos.symbol, quote.price) || !Number.isFinite(quote.updatedAt)) return state;
-  if (quote.updatedAt > now + FUTURE_SKEW_MS || now - quote.updatedAt >= QUOTE_TTL_MS) return state;
+  if (!pos || marketClosed(new Date(now)) || !freshPaperQuote(quote, pos.symbol, now, pos.openedAt)) return state;
   const closedTrade = buildClosedTrade(pos, quote.price, 'MANUAL', 'MANUAL', now);
   const open = state.open.filter((p) => p.signalId !== signalId);
   return {
@@ -399,16 +407,103 @@ export function clearClosedPaperTrades(state: BotPaperState): BotPaperState {
   return { ...state, closed: [] };
 }
 
-export function loadPaperState(store: KvStore | null = defaultStore()): BotPaperState {
-  if (!store) return emptyPaperState();
+function readLedger(store: KvStore | null): BotPaperState | null {
+  if (!store) return null;
   try {
-    return sanitizePaperState(JSON.parse(store.getItem(BOT_PAPER_KEY) || 'null'));
-  } catch { return emptyPaperState(); }
+    const encoded = store.getItem(BOT_PAPER_KEY);
+    if (encoded === null) return emptyPaperState();
+    const raw = JSON.parse(encoded);
+    if (raw?.v !== 1 || !Array.isArray(raw.open) || !Array.isArray(raw.closed) || !Array.isArray(raw.seenIds)) return null;
+    const state = sanitizePaperState(raw);
+    if (state.open.length !== raw.open.length || state.closed.length !== raw.closed.length) return null;
+    if (raw.seenIds.some((id: unknown) => typeof id !== 'string')) return null;
+    for (const p of [...state.open, ...state.closed]) {
+      if (!BOT_SYMBOLS.includes(p.symbol) || !['BUY', 'SELL'].includes(p.direction) ||
+          !Number.isSafeInteger(p.openedAt) || p.signalId !== canonicalSignalId(p.symbol, m15BarTime(p.openedAt)) ||
+          ![p.entryPrice, p.sl, p.tp, p.riskUsd1R].every(n => Number.isFinite(n) && n > 0) ||
+          ![p.feeUsdRt, p.softSlUsd, p.softTpUsd, p.scoreSnapshot?.finalScore, p.rrSnapshot?.rrLiveNet]
+            .every(Number.isFinite) || !Number.isFinite(p.lot) || p.lot < 0.01 || p.lot > 0.1) return null;
+    }
+    if (state.closed.some(t => !Number.isSafeInteger(t.closedAt) || t.closedAt < t.openedAt ||
+        ![t.netPnlUsd, t.grossPnlUsd, t.netR, t.exitPrice].every(Number.isFinite))) return null;
+    return state;
+  } catch { return null; }
+}
+
+/**
+ * Gia cố tombstone STOP bền qua reload khi storage lỗi đọc/ghi:
+ * (a) Storage đầy 100% byte-quota: thu hồi BOT_LEASE_KEY + xóa BOT_KEY cũ (~50–260+ bytes)
+ *     để nhường chỗ ghi BOT_STOP_KEY='1' (18 bytes), tuyệt đối không xóa/ghi đè BOT_PAPER_KEY (loss-safe).
+ * (b) Cả hai lần setItem (ghi chính + ghi tombstone) đều lỗi: xóa BOT_KEY cũ đảm bảo sau reload
+ *     loadBotConfig() về defaultBotConfig() (enabled:false), không bao giờ giữ enabled:true cũ.
+ * (c) Lỗi đọc ở loadPaperState (getItem throw hoặc JSON/schema hỏng): chốt tombstone ngay khi đọc.
+ */
+export function persistPaperStopTombstone(
+  store: KvStore | null,
+  event: string,
+  emit = !store || !paperStorageFailed(store)
+): void {
+  let nextVersion = 1;
+  if (store) {
+    try {
+      const raw = JSON.parse(store.getItem(BOT_KEY) || 'null');
+      const v = Number(raw?.version);
+      if (Number.isFinite(v) && v >= 1) nextVersion = Math.min(1e9, Math.trunc(v) + 1);
+    } catch { /* ignore unreadable/corrupt config */ }
+
+    const stopOnDisk = (): boolean => {
+      try { return store.getItem(BOT_STOP_KEY) === '1'; } catch { return false; }
+    };
+
+    try { store.setItem(BOT_STOP_KEY, '1'); } catch { /* quota / write error */ }
+    try { store.removeItem(BOT_LEASE_KEY); } catch { /* noop */ }
+    try { store.removeItem(BOT_KEY); } catch { /* noop */ }
+    if (!stopOnDisk()) {
+      try { store.setItem(BOT_STOP_KEY, '1'); } catch { /* all setItem blocked; BOT_KEY already removed */ }
+    }
+  }
+
+  if (emit) {
+    failPaperStorage(store, event);
+  }
+
+  if (store) {
+    let stopSaved = false;
+    try { stopSaved = store.getItem(BOT_STOP_KEY) === '1'; } catch { stopSaved = false; }
+    if (!stopSaved) {
+      try { store.removeItem(BOT_LEASE_KEY); } catch { /* noop */ }
+      try { store.removeItem(BOT_KEY); } catch { /* noop */ }
+      try { store.setItem(BOT_STOP_KEY, '1'); } catch { /* noop */ }
+      try { stopSaved = store.getItem(BOT_STOP_KEY) === '1'; } catch { stopSaved = false; }
+    }
+    if (stopSaved) {
+      try {
+        store.setItem(BOT_KEY, JSON.stringify({ enabled: false, mode: 'PAPER', version: nextVersion }));
+      } catch {
+        try { store.removeItem(BOT_KEY); } catch { /* noop */ }
+      }
+    } else {
+      try { store.removeItem(BOT_KEY); } catch { /* noop */ }
+    }
+  }
+}
+
+export function loadPaperState(store: KvStore | null = defaultStore()): BotPaperState {
+  const saved = readLedger(store);
+  if (!saved) {
+    if (store) persistPaperStopTombstone(store, 'LEDGER_READ_FAILED', !paperStorageFailed(store));
+    return emptyPaperState();
+  }
+  return saved;
 }
 
 export function savePaperState(next: BotPaperState, store: KvStore | null = defaultStore()): BotPaperState {
-  if (store) {
-    try { store.setItem(BOT_PAPER_KEY, JSON.stringify(next)); } catch { /* quota */ }
+  try {
+    if (!store) throw new Error();
+    store.setItem(BOT_PAPER_KEY, JSON.stringify(next));
+  } catch {
+    persistPaperStopTombstone(store, 'LEDGER_WRITE_FAILED', true);
+    return readLedger(store) ?? emptyPaperState();
   }
   try { globalThis.dispatchEvent?.(new Event(BOT_PAPER_EVENT)); } catch { /* Node */ }
   return next;
@@ -442,6 +537,8 @@ export function paperTradesCsv(trades: BotPaperTrade[]): string {
     'outcome', 'closeReason', 'grossPnlUsd', 'feeUsdRt', 'swapUsd', 'netPnlUsd',
     'grossR', 'netR', 'finalScore', 'rrPlannedNet', 'rrLiveNet', 'configVersion',
     'configHash', 'openedAtIso', 'closedAtIso',
+    'mode', 'timeframe', 'session', 'engine', 'atrAtEntry', 'quoteAgeMs', 'riskUsd1R',
+    'baseScore', 'macroAdj', 'trendPoints', 'momentumPoints', 'sessionPoints',
   ].join(',');
   const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const rows = trades.map((t) => [
@@ -449,6 +546,10 @@ export function paperTradesCsv(trades: BotPaperTrade[]): string {
     t.outcome, t.closeReason, t.grossPnlUsd, t.feeUsdRt, t.swapUsd, t.netPnlUsd,
     t.grossR, t.netR, t.scoreSnapshot.finalScore, t.rrSnapshot.rrPlannedNet, t.rrSnapshot.rrLiveNet,
     t.configVersion, esc(t.configHash), new Date(t.openedAt).toISOString(), new Date(t.closedAt).toISOString(),
+    'PAPER', 'M15', esc(t.session), esc(t.scoreSnapshot.engine), t.atrAtEntry,
+    t.quoteAt === undefined ? '' : t.openedAt - t.quoteAt, t.riskUsd1R,
+    t.scoreSnapshot.baseScore, t.scoreSnapshot.macroAdj, t.scoreSnapshot.factors?.xu_huong,
+    t.scoreSnapshot.factors?.dong_luong, t.scoreSnapshot.factors?.phien,
   ].join(','));
   return [header, ...rows].join('\n');
 }
@@ -480,7 +581,8 @@ export function startPaperBotExecutor(opts: {
   let disposed = false;
   let leader = false;
   let releaseWebLock: (() => void) | undefined;
-  let cachedState = loadPaperState(store);
+  let cachedState = emptyPaperState();
+  let ledgerReady = false;
   let seenSet = new Set<string>([
     ...cachedState.seenIds,
     ...cachedState.open.map((p) => p.signalId),
@@ -488,7 +590,13 @@ export function startPaperBotExecutor(opts: {
   ]);
 
   const reloadFromStore = () => {
-    cachedState = loadPaperState(store);
+    const saved = readLedger(store);
+    ledgerReady = !!saved;
+    if (!saved) {
+      persistPaperStopTombstone(store, 'LEDGER_READ_FAILED', !store || !paperStorageFailed(store));
+      return;
+    }
+    cachedState = saved;
     seenSet = new Set<string>([
       ...cachedState.seenIds,
       ...cachedState.open.map((p) => p.signalId),
@@ -507,31 +615,53 @@ export function startPaperBotExecutor(opts: {
       if (leader && !had) reloadFromStore();
       if (had !== leader) notify();
     }
-    if (!leader) return;
+    if (!leader || !ledgerReady) return;
 
     const stopped = isBotStopped(store);
     if (stopped && cachedState.open.length > 0 && !cachedState.pendingStopFlatten) {
       reloadFromStore();
+      if (!ledgerReady) return;
     }
     const cfg = loadBotConfig(store);
     const openMkt = !marketClosed(new Date(now));
-    const prevOpenLen = cachedState.open.length;
     const next = stepPaperBot(cachedState, cfg, stopped, openMkt, opts.getFeeds(), now, seenSet);
     if (next !== cachedState) {
       // Kiểm tra lại chốt STOP ngay trước khi commit mở lệnh mới (triệt tiêu race giữa 2 tab)
-      if (next.open.length > prevOpenLen && isBotStopped(store)) {
+      const opening = next.open.filter(p => !cachedState.open.includes(p));
+      const current = loadBotConfig(store);
+      if (opening.length && (isBotStopped(store) || !current.enabled || current.version !== cfg.version)) {
         reloadFromStore();
         notify();
         return;
       }
-      cachedState = savePaperState(next, store);
+      const closed = next.closed.slice(cachedState.closed.length);
+      if (savePaperState(next, store) !== next) {
+        ledgerReady = false;
+        notify();
+        return;
+      }
+      cachedState = next;
+      for (const p of opening) {
+        console.info({ mode: 'PAPER', event: 'OPEN', signalId: p.signalId, symbol: p.symbol,
+          direction: p.direction, lot: p.lot, configVersion: p.configVersion, quoteAt: p.quoteAt });
+      }
+      for (const t of closed) {
+        console.info({ mode: 'PAPER', event: 'CLOSE', signalId: t.signalId, symbol: t.symbol,
+          reason: t.closeReason, netR: t.netR, netPnlUsd: t.netPnlUsd, closedAt: t.closedAt });
+      }
       notify();
     }
   };
 
   const emergencyStop = (): BotConfig => {
     const cfg = stopBot(store, clock());
+    let stopSaved = false;
+    try { stopSaved = !!store && store.getItem(BOT_STOP_KEY) === '1'; } catch { stopSaved = false; }
+    if (!stopSaved) {
+      persistPaperStopTombstone(store, 'STOP_WRITE_FAILED', !store || !paperStorageFailed(store));
+    }
     reloadFromStore();
+    if (!ledgerReady) return { ...cfg, enabled: false };
     const flagged = requestPaperStopFlatten(cachedState);
     if (flagged !== cachedState) {
       cachedState = savePaperState(flagged, store);
@@ -542,7 +672,7 @@ export function startPaperBotExecutor(opts: {
     } else {
       notify();
     }
-    return cfg;
+    return { ...cfg, enabled: false };
   };
 
   if (canWebLock) {
@@ -556,6 +686,7 @@ export function startPaperBotExecutor(opts: {
     }).catch(() => { leader = false; notify(); });
   } else {
     leader = tryAcquirePaperLease(tabId, clock(), store);
+    reloadFromStore();
     notify();
   }
 

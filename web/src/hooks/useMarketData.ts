@@ -13,7 +13,7 @@ import { recordPricePoints } from '../lib/priceHistory';
 import { fetchEconomicCalendar, getNewsSourceName } from '../lib/news';
 import { PriceHistory, evaluateSignal } from '../lib/signalEngine';
 import { getEngineToggles } from '../lib/engines';
-import { guardQuote } from '../lib/quoteGuard';
+import { freshSourceTime, guardQuote, quoteLabel } from '../lib/quoteGuard';
 import { observeCandidate } from '../lib/neural/observer';
 import { recordPrices, seedPoints, HEATMAP_SYMBOLS } from '../lib/priceHistory';
 import { maybeForexSnapshot } from '../lib/forexJournal';
@@ -150,15 +150,15 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
     return () => { active = false; };
   }, [shadow, shadowBatch, state.signals]);
 
-  /** Ghi đè quote forex bằng giá TwelveData nếu còn tươi (<45'). */
+  /** Giữ giờ nguồn khi đọc lại cache, không làm mới tuổi nến. */
   const tdOverride = (quotes: Record<string, Quote>): Record<string, Quote> => {
     const now = Date.now();
     for (const sym of TD_QUOTE_LIST) {
       const q = tdRef.current[sym];
-      if (q && now - q.at < 45 * 60_000) {
+      if (q && freshSourceTime(sym, q.at, now)) {
         quotes[sym] = {
           symbol: sym, price: q.price, change24h: 0,
-          source: 'LIVE' as const, sourceName: 'TwelveData', updatedAt: now,
+          source: 'LIVE' as const, sourceName: 'TwelveData', updatedAt: q.at,
         };
       }
     }
@@ -177,7 +177,8 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
       const sym = TD_LIST[i];
       try {
         const requestedAt = Date.now();
-        const batch = await tdCandles(sym);
+        const batch = (await tdCandles(sym)).filter(c =>
+          Number.isSafeInteger(c.t) && c.t > 0 && c.t <= requestedAt && Number.isFinite(c.c) && c.c > 0);
         if (batch.length >= 5) {
           mergeTdCandles(sym, batch, 288, requestedAt);
           tdRevision.current++;
@@ -187,7 +188,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
           const closes = candles.map((c) => c.c);
           historyRef.current.seed(sym, closes, candles.map(c => c.t));
           const last = candles[candles.length - 1];
-          tdRef.current[sym] = { price: last.c, at: Date.now() };
+          tdRef.current[sym] = { price: last.c, at: Math.min(last.t + 300_000, requestedAt) };
           clearTdError(sym);
           ok = true;
         }
@@ -205,6 +206,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
   const dayOpenRef = useRef<Record<string, { day: string; open: number }>>({});
   /** Giá hợp lệ cuối cùng theo mã — mốc để phát hiện tick ảo */
   const lastPriceRef = useRef<Record<string, number>>({});
+  const metalTimeRef = useRef<Record<string, number>>({});
   const equityRef = useRef(equity);
   const riskRef = useRef(riskPct);
   equityRef.current = equity;
@@ -219,7 +221,13 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
       // Tick nhảy quá ngưỡng (vd Gold-API trả giá stale) bị từ chối, giữ giá cũ.
       const clean: typeof quotes = {};
       for (const [sym, q] of Object.entries(quotes)) {
-        if (!q || q.source === 'OFFLINE' || !Number.isFinite(q.price) || q.price <= 0) continue;
+        if (!q || q.symbol !== sym || q.source === 'OFFLINE' || !Number.isFinite(q.price) || q.price <= 0) continue;
+        if (q.source === 'LIVE' && !freshSourceTime(sym, q.updatedAt, Date.now())) continue;
+        // Repeated ticks cannot count as separate confirmations of a gap.
+        if (sym === 'XAUUSD' || sym === 'XAGUSD') {
+          if (q.source !== 'LIVE' || q.updatedAt <= (metalTimeRef.current[sym] ?? 0)) continue;
+          metalTimeRef.current[sym] = q.updatedAt;
+        }
         const g = guardQuote(sym, q.price, lastPriceRef.current[sym] || 0);
         if (g.accept) clean[sym] = q;
       }
@@ -262,7 +270,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
             price = q.price;
             source = q.source;
             sourceName = q.sourceName;
-            updatedAt = Date.now();
+            updatedAt = q.updatedAt;
             // % 24h: ưu tiên nguồn có sẵn, nếu không thì tính từ giá mở đầu ngày đã thấy
             if (q.change24h !== 0) {
               change24h = q.change24h;
@@ -288,7 +296,9 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
         const macroScores = getMacroScoresSync();
         const nextAssets = assets.map((a) => {
           // Lịch sử warmup chưa xác nhận giá hiện tại.
-          if (a.dataSource === 'OFFLINE') return { ...a, signalDir: 'FLAT' as const, quality: 'Q2' as const };
+          if (a.dataSource === 'OFFLINE' || quoteLabel(a, Date.now()) === 'STALE') {
+            return { ...a, signalDir: 'FLAT' as const, quality: 'Q2' as const };
+          }
           const macro = macroScores[a.symbol];
           const { signal, snapshot, rawFeatures } = evaluateSignal(
             {
@@ -314,7 +324,7 @@ export function useMarketData(equity: number, riskPct: number): MarketDataState 
           }
           if (signal) {
             signals[a.symbol] = signal;
-            maybeRelaySignal(signal);
+            if (clean[a.symbol]?.source === 'LIVE') maybeRelaySignal(signal);
             if (freshVerifyQuote(clean[a.symbol], Date.now())) recordVerify(signal);
 
             // Neural shadow: quan sát ứng viên, không can thiệp quyết định (skill §5)

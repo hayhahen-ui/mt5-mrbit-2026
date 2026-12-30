@@ -1,5 +1,56 @@
 # Bằng chứng triển khai MT5
 
+## 30/12/2026 · Kaizen PAPER · code df99142 trên main e59dac1
+
+Đối chiếu trước triển khai. Xem [audit và quy trình đo](docs/KAIZEN-PAPER.md) để biết giới hạn và tiêu chí duyệt. Giữ gate 65/1.6. Chỉ thử khớp PAPER cục bộ, không giao dịch thật, không đổi credential, không restart dịch vụ, không merge hay triển khai.
+
+### Live chỉ đọc
+
+- GET trang Render trả 200. `assets/index-3yYd23AM.js` có khóa lưu trữ bot giấy và MR2, SHA-256 `22356d32490d6fea047b0d2fbe85551a1b0f6b0c8466a3ba072ea8740fbb2c49`. Build web main cục bộ ra `index-DJCMsDXu.js`, nhánh sửa ra `index-DyfQcQHn.js`. Khác artifact có thể do biến build. Chưa ánh xạ được SHA Git live.
+- GET healthz API Render trả 429 rồi 200. **Not verified** gồm cấu hình hiệu lực, độ tươi từng mã, log lỗi gần đây, request 202 gốc, queue broker, terminal, tài khoản demo Exness và MQL5/Strategy Tester. Chưa có xác nhận khớp XAG. Không gọi API đặt lệnh.
+
+### Dữ liệu thực đọc từ data df222d4
+
+- Journal ngày 10–22/10/2026 UTC theo giờ đóng. 441 sự kiện gồm 249 trade, loại 137 bản lặp còn 112 có R. Trước sửa có thể vượt ngưỡng 100 bằng giờ đóng. Sau sửa cả 112 thiếu entryTs, CSV chỉ có header, mã thoát 2 đúng dự kiến. Không train. USDJPY 7/18 R dương, tổng −4,11R theo giá, chưa tính chi phí. Không thể gán phiên vào. Có 37 bản ghi coin cũ ngoài phạm vi. Không ghép journal với tín hiệu mô phỏng.
+- Replay 1.061 snapshot từ 10/10 07h31 đến 30/12 00h42 UTC năm 2026. Chọn quan sát đầu mỗi mã/M15 trong giờ mở, bỏ 17 quan sát lặp cùng ô giờ của USDJPY, reset khi khoảng trống trên 60 phút. Chạy engine với thời gian tại snapshot, thiếu macro và lịch tin chi tiết. Chỉ dùng giá tiếp theo sau 15–30 phút để đánh giá hướng, bỏ cặp chạm biên 15 phút trước 01/12 UTC. IS trước mốc, OOS từ mốc. Không tối ưu trên OOS.
+
+| Mẫu | Mã × ô M15 | Có hướng | Điểm ≥65 | Qua cả gate | Đúng hướng / đủ cặp | Cùng hướng heat 15 và 60 phút | Vượt phí mô hình |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| IS | 3.511 | 357 | 102 | 0 | 124/307 | 65/150 | 107/307 |
+| OOS | 1.086 | 112 | 63 | 0 | 51/95 | 29/49 | 44/95 |
+| USDJPY IS Tokyo hoặc Sydney | 257 | 13 | 0 | 0 | 6/13 | 1/3 | 5/13 |
+| USDJPY IS còn lại | 36 | 6 | 0 | 0 | 0/2 | 0/1 | 0/2 |
+| USDJPY OOS Tokyo hoặc Sydney | 56 | 0 | 0 | 0 | — | — | — |
+| USDJPY OOS còn lại | 5 | 0 | 0 | 0 | — | — | — |
+
+Biến động tuyệt đối trung bình USDJPY IS Tokyo/Sydney là 1,20 bp trên 13 cặp. 241/257 ô có newsHigh dương, chỉ là số tin trong danh sách. Thiếu thời điểm công bố, bid/ask, nguồn tick và OHLC chuẩn. Snapshot có thể gồm tỷ giá ngày và giá lặp. Heat là thay đổi lùi, không xác nhận nến H1 đóng. Giữ cả 12 mã kể cả EURGBP thiếu warmup, báo riêng cặp thiếu thay vì nội suy. Thiên lệch do tab hoạt động, bộ mã hiện tại, dữ liệu thiếu và các cặp chồng lấn vẫn còn. Đây là chẩn đoán hướng trên mọi điểm có hướng, không phải win rate sau gate. Không có lệnh đủ gate để ước tính lợi nhuận, DD hay tác động bộ lọc. Chưa đề xuất đổi phiên, mã hoặc ngưỡng.
+
+### Kiểm chứng và tái lập
+
+- XAG mock HTTP trên main trả ACK cho 202 có payload trùng ID. Nhánh sửa qua chuỗi 202 → timeout → sai revision → 200 duplicate trong cửa sổ retry, bốn lần cùng ID và revision. PostgreSQL 16 dùng một lần, tạo các vai trò Supabase, chạy migrations 005/006 và `tests/check-signal-rpc.sql` với ON_ERROR_STOP, qua kiểm tra RLS/RPC và kết thúc ROLLBACK.
+- PAPER giả lập BUY và SELL độc lập ngày 23/12/2026 01h01 UTC, giá vào 40, lot 0,01, phí Standard 1,05 USD. Sau 20 giây, biến động thuận 0,10 hoặc ngược 0,042 cho +5,00/−2,10 USD gross và +3,95/−3,15 net. Đây là bốn tình huống biên độc lập. Kiểm tra RR khi giá chạy, STOP, ghi lỗi, mất mạng, reload, khóa liên tab và fuzzer 20.000 bước. Không dùng các ca này làm P&L thực tế.
+- Node 24.22.3, 29 file TypeScript qua 336 kiểm tra (233 node:test cộng 103 kiểm tra riêng), MJS 22/22, Python 4/4. Hai typecheck và hai Vite build qua, API build kiểm tra cú pháp. Vite cảnh báo import tĩnh/động trùng và bundle chính hơn 500 kB. Repo không khai báo lệnh lint. Loader không kiểm tra kiểu các file ngoài src.
+- Chromium 156, Playwright, web loopback cổng 4222. Giá XAG giả lập 15/12/2026 14h00–14h08m20 UTC, đóng băng nguồn ở 14h07. 59 giây LIVE/BUY, 60 giây STALE, ẩn hướng và RR, phục hồi khi có giá mới. Chặn mạng ngoài. Test sync trước sửa đọc nhầm localStorage sau migration. Đọc lại IndexedDB, xác nhận khóa cũ đã gỡ và giữ nguyên số lượng kỳ vọng. Hai hồ sơ khớp 296 snapshot, 2.636 M5, outbox về 0 qua offline và mở lại, khôi phục R2. Dùng Wrangler 4 cục bộ, D1/R2 trống, hai migration, worker cổng 8787, VITE_SYNC_URL trỏ loopback, khóa thử dùng một lần qua môi trường.
+
+```sh
+npm ci --no-audit --no-fund
+npm --prefix web ci --no-audit --no-fund
+for f in tests/test-*.ts; do node --loader ./ts-resolve-loader.mjs "$f" || exit 1; done
+node --test tests/*.mjs sync-worker/test/*.test.mjs
+python3 tests/test-phase-b.py
+./node_modules/.bin/tsc --noEmit
+./web/node_modules/.bin/tsc --noEmit -p web/tsconfig.json
+npm run build
+npm --prefix web run build
+npm --prefix api-server run build
+python3 tools/ml/build-dataset.py --ref df222d4 --csv /tmp/mt5-phase.csv
+node --loader ./ts-resolve-loader.mjs tools/ml/replay.ts df222d4
+python3 sync-worker/test/browser.py
+python3 tests/stale-browser.py
+```
+
+## Lịch sử kiểm chứng
+
 Giờ Việt Nam (UTC+7). Wave 1 đến D giữ mốc kiểm chứng đã ghi. Từ E đến 1.4, các mốc ghi **merge** lấy từ lịch sử Git và chỉ cho biết thời điểm nhập PR vào `main`.
 
 **Wave 1 · gross/net** là thay đổi P&L trong PR #12. **Chuỗi 1.0–1.4** bắt đầu từ M5 shadow trong PR #31. Riêng Wave D, PR #23 gộp cả code GPT và kiểm chứng Muse. Bảng giữ thêm SHA code của đợt này để đối chiếu với sổ cũ.

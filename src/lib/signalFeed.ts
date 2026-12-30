@@ -145,9 +145,11 @@ async function post(row: Observation, key: string) {
     method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
     body: JSON.stringify(row), credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(8000),
   });
-  if (!response.ok) throw new Error('HTTP ' + response.status);
+  // Only a confirmed MR2 write is an ACK. In particular 202 is still pending.
+  if (response.status !== 200) throw new Error('HTTP ' + response.status);
   const ack = await response.json();
-  if (ack?.ok !== true || ack.signalId !== row.signalId || ack.revision !== row.revision)
+  if (ack?.ok !== true || ack.signalId !== row.signalId || ack.revision !== row.revision ||
+      !['event', 'heartbeat', 'duplicate'].includes(ack.result))
     throw new Error('ACK');
 }
 
@@ -197,12 +199,12 @@ export function createPublisher(send = post, clock = Date.now, config = feedConf
       if (job === c.pending) {
         c.ack = job;
         c.pending = undefined;
-        status[symbol] = 'ACK ' + new Date(clock()).toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+        status[symbol] = 'ACK tín hiệu ' + job.row.status + ' · ' + new Date(clock()).toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
       }
     } catch (e) {
       if (job === c.pending) {
         const msg = e instanceof Error && /^HTTP \d{3}$/.test(e.message) ? e.message : 'Chưa xác nhận';
-        status[symbol] = msg + ' · sẽ thử lại';
+        status[symbol] = msg + ' · chưa có ACK tín hiệu · sẽ thử lại';
         if (msg === 'HTTP 409') c.pending = undefined;
       }
     } finally {

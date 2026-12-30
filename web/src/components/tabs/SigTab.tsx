@@ -9,7 +9,7 @@ import {
 } from '../../lib/engines';
 import { closedMessage, evalSessions, marketStatus, MARKET_NOTE } from '../../lib/sessions';
 import { entryGate } from '../../lib/signalEngine';
-import { guardStats } from '../../lib/quoteGuard';
+import { guardStats, quoteLabel, quoteTtlMs, scheduleQuoteExpiryTimer } from '../../lib/quoteGuard';
 
 interface SigTabProps {
   newsEvents: NewsEvent[];
@@ -20,7 +20,7 @@ interface SigTabProps {
   account?: AccountState;
 }
 
-interface Gate {
+export interface Gate {
   id: string;
   label: string;
   /** true = đạt, false = chặn, null = chỉ thông tin */
@@ -29,30 +29,28 @@ interface Gate {
   detail: string;
 }
 
-/**
- * Tab SIG — chẩn đoán minh bạch + quản lý engines.
- * Mọi cổng đều tính THẬT từ dữ liệu live (không chữ tĩnh):
- * tin tức, engine bật/tắt, spread, drawdown, phiên, độ tươi dữ liệu.
- * Tắt engine ở đây → evaluateSignal chặn tín hiệu loại đó thật.
- */
-export const SigTab: React.FC<SigTabProps> = ({
-  newsEvents, selectedSymbol, asset, snapshot, signal, account,
-}) => {
-  const [toggles, setToggles] = useState<Record<EngineId, boolean>>(() => getEngineToggles());
+export function evaluateSigGates(params: {
+  newsEvents: NewsEvent[];
+  selectedSymbol: string;
+  asset?: Asset;
+  snapshot?: MarketSnapshot;
+  signal?: Signal;
+  account?: AccountState;
+  toggles: Record<EngineId, boolean>;
+  nowMs?: number;
+}): Gate[] {
+  const { newsEvents, selectedSymbol, asset, snapshot, signal, account, toggles } = params;
+  const evalNow = params.nowMs ?? Date.now();
+  const dataLabel = asset
+    ? quoteLabel(asset, evalNow)
+    : (snapshot?.dataSource || 'OFFLINE');
+  const quoteExpired = dataLabel === 'STALE';
+  const quoteOffline = asset ? dataLabel === 'OFFLINE' : false;
+  const dataBlocked = quoteExpired || quoteOffline;
+  const activeSignal = dataBlocked ? undefined : signal;
+  const activeSnapshot = dataBlocked ? undefined : snapshot;
 
-  React.useEffect(() => {
-    const refresh = (e: Event) => {
-      if ((e as CustomEvent).detail.kinds.includes('settings')) setToggles(getEngineToggles());
-    };
-    window.addEventListener(CHANGED, refresh);
-    return () => window.removeEventListener(CHANGED, refresh);
-  }, []);
-
-  const toggle = (id: EngineId) => {
-    setToggles(setEngineToggle(id, !toggles[id]));
-  };
-
-  // ---- 6 cổng chẩn đoán (tính live) ----
+  // ---- 6 cổng chẩn đoán (tính live, đồng nhất cổng hết hạn quoteLabel) ----
   const gates: Gate[] = [];
   const newsFilter = checkNewsFilter(selectedSymbol, newsEvents);
   gates.push({
@@ -60,7 +58,7 @@ export const SigTab: React.FC<SigTabProps> = ({
     pass: !newsFilter.blocked, detail: newsFilter.reason,
   });
 
-  const sigEngine: EngineId | undefined = signal?.engine;
+  const sigEngine: EngineId | undefined = activeSignal?.engine;
   const engineBlocked = sigEngine ? toggles[sigEngine] === false : false;
   gates.push({
     id: 'engine', label: 'Engine tín hiệu', blocking: true,
@@ -86,32 +84,89 @@ export const SigTab: React.FC<SigTabProps> = ({
     detail: `DD hôm nay ${dd.toFixed(2)}% / giới hạn ${ddMax}%`,
   });
 
-  const now = new Date();
+  const now = new Date(evalNow);
   const market = marketStatus(now);
   const sessions = evalSessions(now);
   const active = sessions.filter(s => s.isOpen).map(s => s.label);
   gates.push({
     id: 'session', label: 'Phiên giao dịch', blocking: !market.open, pass: market.open ? null : false,
     detail: !market.open ? closedMessage(market.nextOpen)
-      : `${active.length ? 'Đang mở ' + active.join(', ') : 'Ngoài phiên chính'}${snapshot?.session ? ' · Phiên lúc đánh giá ' + snapshot.session : ''}`,
+      : `${active.length ? 'Đang mở ' + active.join(', ') : 'Ngoài phiên chính'}${activeSnapshot?.session ? ' · Phiên lúc đánh giá ' + activeSnapshot.session : ''}`,
   });
 
-  const warmup = snapshot?.warmup || asset?.warmup || '0/20';
-  const src = snapshot?.dataSource || asset?.dataSource || 'OFFLINE';
-  const ageMin = asset?.updatedAt ? Math.max(0, Math.round((Date.now() - asset.updatedAt) / 60000)) : null;
+  const warmup = activeSnapshot?.warmup || asset?.warmup || '0/20';
+  const validUpdatedAt =
+    asset?.updatedAt !== undefined &&
+    Number.isSafeInteger(asset.updatedAt) &&
+    asset.updatedAt > 0 &&
+    asset.updatedAt <= evalNow
+      ? asset.updatedAt
+      : null;
+  const ageSec = validUpdatedAt !== null ? Math.floor((evalNow - validUpdatedAt) / 1000) : null;
+  const ageTxt =
+    ageSec === null
+      ? ''
+      : ageSec < 60
+        ? ` · giá cách đây ${ageSec} giây`
+        : ` · giá cách đây ${Math.round(ageSec / 60)} phút`;
+  const ttlSec = Math.round(quoteTtlMs(asset?.symbol || selectedSymbol) / 1000);
+  const ttlTxt = ttlSec === 60 ? '60s' : `${Math.round(ttlSec / 60)}m`;
   const gs = guardStats();
   gates.push({
-    id: 'data', label: 'Độ tươi dữ liệu', blocking: false, pass: null,
-    detail: `Warmup ${warmup} · nguồn ${src}${ageMin !== null ? ` · giá cách đây ${ageMin} phút` : ''} · đã chặn ${gs.rejected} tick ảo`,
+    id: 'data',
+    label: 'Độ tươi dữ liệu',
+    blocking: asset ? (dataBlocked || dataLabel === 'LIVE') : false,
+    pass: dataBlocked ? false : dataLabel === 'LIVE' ? true : null,
+    detail: quoteExpired
+      ? `Warmup ${warmup} · nguồn STALE (quá hạn TTL ${ttlTxt})${ageTxt} · đã chặn ${gs.rejected} tick ảo`
+      : `Warmup ${warmup} · nguồn ${dataLabel}${ageTxt} · đã chặn ${gs.rejected} tick ảo`,
   });
 
-  if (signal && signal.direction !== 'FLAT' && asset) {
-    const gate = entryGate(signal, asset.price);
+  if (activeSignal && activeSignal.direction !== 'FLAT' && asset) {
+    const gate = entryGate(activeSignal, asset.price);
     gates.push({
       id: 'rr-fomo', label: `RR TP1 ${gate.rr.toFixed(2)}`, blocking: true,
       pass: !gate.reasons.length, detail: gate.reasons.join(' · ') || 'Đạt RR tối thiểu 1,6',
     });
   }
+  return gates;
+}
+
+/**
+ * Tab SIG — chẩn đoán minh bạch + quản lý engines.
+ * Mọi cổng đều tính THẬT từ dữ liệu live (không chữ tĩnh):
+ * tin tức, engine bật/tắt, spread, drawdown, phiên, độ tươi dữ liệu.
+ * Tắt engine ở đây → evaluateSignal chặn tín hiệu loại đó thật.
+ */
+export const SigTab: React.FC<SigTabProps> = ({
+  newsEvents, selectedSymbol, asset, snapshot, signal, account,
+}) => {
+  const [toggles, setToggles] = useState<Record<EngineId, boolean>>(() => getEngineToggles());
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  React.useEffect(() => {
+    const refresh = (e: Event) => {
+      if ((e as CustomEvent).detail.kinds.includes('settings')) setToggles(getEngineToggles());
+    };
+    window.addEventListener(CHANGED, refresh);
+    return () => window.removeEventListener(CHANGED, refresh);
+  }, []);
+
+  React.useEffect(() => {
+    return scheduleQuoteExpiryTimer(asset ? [asset] : [], (expiredAt) => {
+      setNowMs(expiredAt);
+    });
+  }, [asset?.symbol, asset?.updatedAt, asset?.dataSource]);
+
+  const toggle = (id: EngineId) => {
+    setToggles(setEngineToggle(id, !toggles[id]));
+  };
+
+  const evalNow = Date.now();
+  void nowMs;
+  const gates = evaluateSigGates({
+    newsEvents, selectedSymbol, asset, snapshot, signal, account, toggles, nowMs: evalNow,
+  });
   const blockedGates = gates.filter((g) => g.blocking && g.pass === false);
   const allClear = blockedGates.length === 0;
 
@@ -132,7 +187,7 @@ export const SigTab: React.FC<SigTabProps> = ({
             </span>
           </div>
           <div className="text-slate-400 text-[11px] mt-1">
-            Chẩn đoán cho <span className="text-sky-300 font-bold">#{selectedSymbol}</span> · tính trực tiếp từ dữ liệu live lúc {new Date().toLocaleTimeString('vi-VN')}.
+            Chẩn đoán cho <span className="text-sky-300 font-bold">#{selectedSymbol}</span> · tính trực tiếp từ dữ liệu live lúc {new Date(evalNow).toLocaleTimeString('vi-VN')}.
           </div>
         </div>
 

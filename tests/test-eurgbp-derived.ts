@@ -25,13 +25,13 @@ test('crossBars ghép theo t, giữ đủ độ chính xác và H/L xấp xỉ c
   assert.deepEqual(deriveEURGBP(eur, gbp), expected);
 });
 
-test('Chọn t chung lớn nhất kể cả khi nến lệch thứ tự, làm tròn 5 chữ số và lấy giờ fetch', () => {
+test('Chọn t chung lớn nhất, làm tròn 5 chữ số, giữ giờ đóng khi đọc lại cache', () => {
   const data = cache([bar(start, 1.1), bar(start - M5, 1.11349), bar(start - 2 * M5, 1.09)],
     [bar(start - 2 * M5, 1.28), bar(start - M5, 1.2897)]);
   const before = structuredClone(data);
   assert.deepEqual(pickEurgbpQuote(er, data, now), {
     symbol: 'EURGBP', price: 0.86337, change24h: 0, source: 'LIVE',
-    sourceName: 'TwelveData EURUSD/GBPUSD', updatedAt: now,
+    sourceName: 'TwelveData EURUSD/GBPUSD', updatedAt: start,
   });
   assert.deepEqual(data, before);
 });

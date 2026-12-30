@@ -38,7 +38,9 @@ export function pickEurgbpQuote(erQuote: Quote, cache: TdCache | null, now: numb
   const price = Number(latest.c.toFixed(5));
   if (!Number.isFinite(price) || price <= 0) return erQuote;
   return { symbol: 'EURGBP', price, change24h: 0, source: 'LIVE',
-    sourceName: 'TwelveData EURUSD/GBPUSD', updatedAt: now };
+    sourceName: 'TwelveData EURUSD/GBPUSD',
+    updatedAt: Math.min(latest.t + 300_000, cache!.utcAsOf?.EURUSD ?? cache!.at,
+      cache!.utcAsOf?.GBPUSD ?? cache!.at, now) };
 }
 
 export function getTdCache(): TdCache | null {
