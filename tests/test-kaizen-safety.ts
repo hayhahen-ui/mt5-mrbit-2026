@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultBotConfig, sanitizeBotConfig, armBot, stopBot, isBotStopped, loadBotConfig } from '../src/lib/botConfig.ts';
+import { defaultBotConfig, sanitizeBotConfig, armBot, stopBot, isBotStopped, loadBotConfig, failPaperStorage } from '../src/lib/botConfig.ts';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -160,5 +160,5 @@ test('A failed STOP write still disarms the current executor', t => {
   stopBot(store);
   assert.ok(isBotStopped(store));
   assert.equal(loadBotConfig(store).enabled, false);
-  assert.equal(armBot(2, store).enabled, false);
+  assert.equal(armBot(2, store).enabled, false); }); test('STOP tombstone survives reload after storage failure', t => { t.mock.method(console, 'error', () => {}); const values = new Map(); const mk = () => ({ getItem: k => values.get(k) ?? null, removeItem: k => values.delete(k), setItem: (k, v) => values.set(k, v) }); const s1 = mk(); assert.equal(armBot(1, s1).enabled, true); failPaperStorage(s1, 'quota'); const reloaded = mk(); assert.ok(isBotStopped(reloaded)); assert.equal(loadBotConfig(reloaded).enabled, false); }); //
 });
